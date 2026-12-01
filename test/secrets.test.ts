@@ -50,7 +50,7 @@ test('the email and organization ID a harness writes into its transcript are fou
   assert(!redacted.includes(email) && !redacted.includes(org));
   for (const line of redacted.split('\n')) JSON.parse(line);
   assert.match(redacted, /1b4c826e-5632-40d1-91ba-0faafef50acd/, 'a session ID is not an organization ID');
-  for (const text of ['Co-Authored-By: Claude <noreply@anthropic.com>', 'git@github.com:Oqura-ai/wisdom.git', 'mail me@example.com', '1234+octocat@users.noreply.github.com']) {
+  for (const text of ['Co-Authored-By: Claude <noreply@anthropic.com>', 'git@github.com:wisdomlayer/wisdom.git', 'mail me@example.com', '1234+octocat@users.noreply.github.com']) {
     assert.deepEqual(scanSecrets(text), [], text);
   }
 });
