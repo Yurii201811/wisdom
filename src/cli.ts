@@ -124,7 +124,7 @@ Options
   --out FILE                      share, export: where to save (default: .wisdom/shared-out/); export: - prints it
   --redact, --keep-secrets        share, export: replace what the check finds, or keep it, without asking
 
-Docs: https://github.com/Oqura-ai/wisdom
+Docs: https://github.com/wisdomlayer/wisdom
 `;
 
 async function main(): Promise<void> {

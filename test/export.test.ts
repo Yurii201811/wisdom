@@ -57,7 +57,7 @@ test('a session reads as Markdown: prompts and replies in full, each call folded
     assert.match(md, /^````\n\{\n {2}"stdout": "failed:\\n```\\nkey sk-proj/m, 'a fence longer than the output\'s own backticks');
     assert.match(md, /^\*\*Reply\*\* \*\(from hook\)\*\n\nRounding is fixed\.$/m);
     assert.match(md, /^`notes\.txt` · modify · observed-during-tool\n\n```diff\n[\s\S]*-before\n\+after\n```$/m);
-    assert.match(md, /Recorded with \[Wisdom\]\(https:\/\/github\.com\/Oqura-ai\/wisdom\)\.\n$/);
+    assert.match(md, /Recorded with \[Wisdom\]\(https:\/\/github\.com\/wisdomlayer\/wisdom\)\.\n$/);
   } finally {
     await daemon.close();
     fs.rmSync(root, { recursive: true, force: true });

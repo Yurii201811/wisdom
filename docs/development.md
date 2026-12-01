@@ -5,7 +5,7 @@
 Node.js 24 or newer. On Windows PowerShell with restricted scripts, use `npm.cmd`.
 
 ```sh
-git clone https://github.com/Oqura-ai/wisdom.git
+git clone https://github.com/wisdomlayer/wisdom.git
 cd wisdom
 npm ci
 npm run build

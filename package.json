@@ -13,11 +13,11 @@
     "mcp",
     "ledger"
   ],
-  "homepage": "https://github.com/Oqura-ai/wisdom#readme",
-  "bugs": "https://github.com/Oqura-ai/wisdom/issues",
+  "homepage": "https://github.com/wisdomlayer/wisdom#readme",
+  "bugs": "https://github.com/wisdomlayer/wisdom/issues",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Oqura-ai/wisdom.git"
+    "url": "git+https://github.com/wisdomlayer/wisdom.git"
   },
   "engines": {
     "node": ">=24"

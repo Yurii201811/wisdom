@@ -8,7 +8,7 @@ changed what or leak a secret. Please read this page before opening a pull reque
 Node.js 24 or newer.
 
 ```sh
-git clone https://github.com/Oqura-ai/wisdom.git
+git clone https://github.com/wisdomlayer/wisdom.git
 cd wisdom
 npm ci
 npm test

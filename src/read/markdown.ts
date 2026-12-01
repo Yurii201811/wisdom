@@ -65,7 +65,7 @@ export function sessionMarkdown(store: SessionStore, ref: string): { readVersion
     }
   }
   if (!turns.length) out.push('', '*No turns recorded.*');
-  out.push('', '---', '', `Recorded with [Wisdom](https://github.com/Oqura-ai/wisdom).`, '');
+  out.push('', '---', '', `Recorded with [Wisdom](https://github.com/wisdomlayer/wisdom).`, '');
   return { readVersion, captureId: manifest.captureId, markdown: out.join('\n') };
 }
 

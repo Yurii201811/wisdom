@@ -399,7 +399,7 @@ and builds the dashboard:
 ```yaml
 jobs:
   wisdom:
-    uses: Oqura-ai/wisdom/.github/workflows/wisdom.yml@v1
+    uses: wisdomlayer/wisdom/.github/workflows/wisdom.yml@v1
     with:
       main: "main"
       wisdom-version: "0.6.0"
