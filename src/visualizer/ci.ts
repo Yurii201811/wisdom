@@ -90,7 +90,7 @@ export async function buildTeam(cwd: string, options: { out?: string; public?: b
 // ---------- the team's one workflow file ----------
 
 /** Where Wisdom's reusable workflow is, and the version a team's file follows (policy 5.26). */
-export const REUSABLE = 'Oqura-ai/wisdom/.github/workflows/wisdom.yml@v1';
+export const REUSABLE = 'wisdomlayer/wisdom/.github/workflows/wisdom.yml@v1';
 
 /** `.github/workflows/wisdom.yml` in a team's repository: one job calling Wisdom's reusable
  * workflow, which checks pull requests, relinks after merges, and (with `commits`) builds the

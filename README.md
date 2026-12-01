@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://www.npmjs.com/package/@oqura/wisdom"><img src="https://img.shields.io/badge/npm-%40oqura%2Fwisdom-CB3837?logo=npm" alt="npm: @oqura/wisdom"></a>
-  <a href="https://oqura-ai.github.io/wisdom-docs/"><img src="https://img.shields.io/badge/docs-wisdom--docs-0891b2" alt="Docs: wisdom-docs"></a>
+  <a href="https://wisdomlayer.github.io/wisdom-docs/"><img src="https://img.shields.io/badge/docs-wisdom--docs-0891b2" alt="Docs: wisdom-docs"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue.svg" alt="License: Apache 2.0"></a>
   <img src="https://img.shields.io/badge/node-%3E%3D24-green.svg" alt="Node 24+">
 </p>
@@ -125,7 +125,7 @@ The request and the reply both say docstring; the diff shows the line below chan
 
 ## From a commit back to its sessions
 
-New in 0.6.0, in beta: `npm install -g @oqura/wisdom@beta`.
+New in 0.6.0.
 
 `wisdom glance --commit HEAD` lists each piece of a commit with the recorded step that made it, and says `not recorded` for anything no session explains. Start from `git blame` and you get from a line of code to the turn that wrote it. Wisdom keeps that answer for each commit you make while it runs, in your own `.git`, never on a branch.
 
@@ -165,11 +165,11 @@ Tested with GitHub so far, not yet GitLab, and a pull request from a fork can't 
 
 | Overview | Chat view |
 | --- | --- |
-| ![Overview: every session across Claude Code, Codex and Pi, with tokens and the most-changed files](https://raw.githubusercontent.com/Oqura-ai/wisdom/main/docs/assets/screenshots/overview.webp) | ![Chat view: one request with its steps, a failed test run and the fix](https://raw.githubusercontent.com/Oqura-ai/wisdom/main/docs/assets/screenshots/chat.webp) |
+| ![Overview: every session across Claude Code, Codex and Pi, with tokens and the most-changed files](https://raw.githubusercontent.com/wisdomlayer/wisdom/main/docs/assets/screenshots/overview.webp) | ![Chat view: one request with its steps, a failed test run and the fix](https://raw.githubusercontent.com/wisdomlayer/wisdom/main/docs/assets/screenshots/chat.webp) |
 
 | Dev view | An agent reading a session |
 | --- | --- |
-| ![Dev view: the tree of request, tool calls and file changes, with a diff in the inspector](https://raw.githubusercontent.com/Oqura-ai/wisdom/main/docs/assets/screenshots/dev.webp) | ![Claude Code answering from the record with wisdom glance and wisdom open](https://raw.githubusercontent.com/Oqura-ai/wisdom/main/docs/assets/screenshots/agent.webp) |
+| ![Dev view: the tree of request, tool calls and file changes, with a diff in the inspector](https://raw.githubusercontent.com/wisdomlayer/wisdom/main/docs/assets/screenshots/dev.webp) | ![Claude Code answering from the record with wisdom glance and wisdom open](https://raw.githubusercontent.com/wisdomlayer/wisdom/main/docs/assets/screenshots/agent.webp) |
 
 More in [Usage](docs/dashboard.md).
 
@@ -185,12 +185,12 @@ Early. Tested on Windows, macOS and Linux. See [limitations](docs/limitations.md
 
 [Installation](docs/installation.md) · [Usage](docs/usage.md) · [Usage viewer](docs/dashboard.md) · [Agents](docs/agents.md) · [Harnesses](docs/harnesses.md) · [Team mode](docs/team.md) · [Architecture](docs/architecture.md) · [All docs](docs/index.md)
 
-The documentation site, with guides and examples: [oqura-ai.github.io/wisdom-docs](https://oqura-ai.github.io/wisdom-docs/).
+The documentation site, with guides and examples: [wisdomlayer.github.io/wisdom-docs](https://wisdomlayer.github.io/wisdom-docs/).
 
 ## Contributing
 
 ```sh
-git clone https://github.com/Oqura-ai/wisdom.git && cd wisdom
+git clone https://github.com/wisdomlayer/wisdom.git && cd wisdom
 npm ci && npm test
 ```
 

@@ -3,7 +3,7 @@
 #
 #   jobs:
 #     wisdom:
-#       uses: Oqura-ai/wisdom/.github/workflows/wisdom.yml@v1
+#       uses: wisdomlayer/wisdom/.github/workflows/wisdom.yml@v1
 #
 #   check    on a pull request: every agent commit has its guide and its sessions are pushed,
 #            reported as a check run whose Details open the pull request on the dashboard
