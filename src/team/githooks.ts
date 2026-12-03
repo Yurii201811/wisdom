@@ -129,7 +129,7 @@ export interface JobSettings { guides: boolean; writer?: Policy['guides'] }
 /** The guide switch and writer now, for a job about to start. */
 function settingsNow(project: string, dataDir: string): JobSettings {
   const policy = readPolicy(project);
-  return { guides: guidesOn(dataDir, !!policy), ...(policy?.guides ? { writer: policy.guides } : {}) };
+  return { guides: guidesOn(dataDir), ...(policy?.guides ? { writer: policy.guides } : {}) };
 }
 
 function readJob(dataDir: string, sha: string): Job | undefined {
@@ -406,7 +406,7 @@ export function runGitHook(name: string, args: string[], dataDir: string, log: (
     // Local mode runs only what `wisdom guide on` installed: the job after each commit. A job
     // goes by the switch as it was at its commit.
     const snapshot = name === 'record' && args[0] ? readJob(dataDir, args[0])?.settings : undefined;
-    if (!readPolicy(project) && !((name === 'post-commit' && guidesOn(dataDir, false)) || (name === 'record' && (snapshot?.guides ?? guidesOn(dataDir, false))))) {
+    if (!readPolicy(project) && !((name === 'post-commit' && guidesOn(dataDir)) || (name === 'record' && (snapshot?.guides ?? guidesOn(dataDir))))) {
       if (name === 'record' && args[0]) dropJob(dataDir, args[0]);
       // Hooks a 0.6.0-beta.0 team setup installed still run: say once per push why nothing goes.
       const old = name === 'pre-push' ? oldPolicyNote(project) : undefined;

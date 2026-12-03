@@ -24,14 +24,16 @@ import type { SessionStore } from '../storage/store.js';
  *      did not do the work, so it has no stake in flattering it.
  *
  * A team's own writer (guides.command in wisdom-team.yaml) reads a prompt on stdin with the
- * steps already opened, and may not use tools. A person who turns guides off (`wisdom guide
- * off`) gets a plain guide that Wisdom writes from the record, with no model at all.
+ * steps already opened, and may not use tools. Unless a person turned model guides on
+ * (`wisdom guide on`), Wisdom writes a plain guide from the record, with no model at all.
  *
  * The writer's own session must not be recorded, so it runs with WISDOM_GUIDE_WRITER set,
  * which every Wisdom hook obeys, and outside the project.
  */
 
-export const PLAIN_WRITER = 'Wisdom, no model (wisdom guide off)';
+export const PLAIN_WRITER = 'Wisdom, no model';
+/** Was this guide built from the record? Before 0.6.2 the label ended "(wisdom guide off)". */
+export const plainWritten = (guide: { writer: string }) => guide.writer === PLAIN_WRITER || guide.writer === `${PLAIN_WRITER} (wisdom guide off)`;
 const STEP_CHARS = 6_000;
 const EVIDENCE_CHARS = 60_000;
 /** Exploring reads turns itself, so the steps handed to it up front are fewer. */
@@ -210,7 +212,7 @@ export function writeGuide(store: SessionStore, record: CommitRecord, dataDir: s
   if (!agentWork(record)) return {};
   const ids = () => store.database.manifests().map(m => m.captureId);
   const stores = (id: string) => ids().includes(id) ? store : undefined;
-  if (!requested && !(on ?? guidesOn(dataDir, !!policy))) {
+  if (!requested && !(on ?? guidesOn(dataDir))) {
     const text = plainGuide(record, stores);
     return { guide: { text, writtenAt: new Date().toISOString(), writer: PLAIN_WRITER, problems: checkGuide(text, record, stores, ids), derived: true } };
   }

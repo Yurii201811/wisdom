@@ -5,7 +5,7 @@ import { execSync } from 'node:child_process';
 import { draftFrom, writeShare, type Exported } from '../share/share.js';
 import { view } from '../read/views.js';
 import { agentWork, projectOf, type CommitRecord, type RecordGuide } from './commits.js';
-import { PLAIN_WRITER } from './writer.js';
+import { plainWritten } from './writer.js';
 import { problemSummary } from './plain.js';
 import { commitFiles, deleteRef, FETCHED_LINKS, FETCHED_RECORDS, FINAL_RECORDS, git, gitError, gitIdentity, gitText, isAncestor, listRefs, oldPolicyNote, readFile, readPolicy, recordIds, recordRef, recorderId, recordRefs, recordsWithIds, recordText, teamCommit,
   refExists, refSafe, remoteRef, resolve, sessionRef, setRef, setRefs, trusted, type Policy } from './gitrefs.js';
@@ -630,7 +630,7 @@ export function prCheck(cwd: string, range: string, remoteName?: string): { ok: 
       ];
       problems += found.length;
       entry.problems.push(...found);
-      if (agent && record.guide && passed(record.guide)) (entry.guides ??= []).push(record.guide.writer === PLAIN_WRITER ? 'plain' : 'model');
+      if (agent && record.guide && passed(record.guide)) (entry.guides ??= []).push(plainWritten(record.guide) ? 'plain' : 'model');
       lines.push(`    ${found.length ? found.join(' · ') : [agent ? 'agent work' : 'no agent work recorded', record.guide ? `guide by ${record.guide.writer}` : '', `${record.sessions.length} sessions`].filter(Boolean).join(' · ')}`);
     }
     if (problems) failed++;

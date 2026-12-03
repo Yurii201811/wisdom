@@ -74,9 +74,9 @@ Team mode (a repository with wisdom-team.yaml)
                                   guides.command) and let them run; asked again if one changes
   wisdom guide on|off             Whether a model (Haiku 5.5, or guides.model: wisdom-team.yaml's
                                   in team mode, wisdom.yaml's in local mode) writes a guide after
-                                  each commit, reading its sessions since your last commit. Team mode: on by
-                                  default; off, Wisdom writes a plain guide from the record.
-                                  Local mode: off by default; on installs one post-commit hook,
+                                  each commit, reading its sessions since your last commit. Off by default.
+                                  Team mode: off, Wisdom writes a plain guide from the record, and
+                                  a push never waits for a model. Local mode: on installs one post-commit hook,
                                   changes no commit message and pushes nothing
   wisdom guide <commit>           Have a model write that commit's guide now, any mode, from its
                                   record's window. Without one, glance --commit shows a plain
@@ -454,7 +454,7 @@ function teamHooks(project: string, dataDir: string): void {
     if (!policy) {
       const old = oldPolicyNote(project);
       if (old) console.log(old);
-      if (!guidesOn(dataDir, false)) return;
+      if (!guidesOn(dataDir)) return;
       const { dir } = installHooks(project, dataDir, LOCAL_HOOKS);
       console.log(`Guides after each commit are on (wisdom guide on): Wisdom's post-commit hook is in ${dir}. Turn it off with: wisdom guide off`);
       return;
@@ -850,8 +850,8 @@ async function teamCommand(command: string, args: string[], values: { remote?: s
     if (action === 'on' || action === 'off') {
       setGuides(dataDir, action === 'on');
       if (team) {
-        console.log(action === 'on' ? `A model writes the guides of your commits with agent work, reading their sessions since your previous commit (${guideModel(project)} through your Claude Code, unless wisdom-team.yaml names another writer).`
-          : 'No model writes your commit guides: Wisdom writes a plain one from each commit\'s record, citing the steps that made it and quoting what was asked in their turns. It costs nothing and does not explain why beyond those requests.');
+        console.log(action === 'on' ? `A model writes the guides of your commits with agent work, reading their sessions since your previous commit (${guideModel(project)} through your Claude Code, unless wisdom-team.yaml names another writer). A push waits for guides still being written. Turn it off with: wisdom guide off`
+          : 'No model writes your commit guides: Wisdom writes a plain one from each commit\'s record, citing the steps that made it and quoting what was asked in their turns. It costs nothing and does not explain why beyond those requests. For one commit, before you push it: wisdom guide <commit>');
         return 0;
       }
       if (action === 'off') {

@@ -163,6 +163,8 @@ guide · plain, built from the record now, no model · derived, not evidence · 
 
 ## 4. Commit, record and guide (a real model)
 
+Model guides are off by default: run `wisdom guide on` first.
+
 The record shortlists the sessions that made the commit and each one's window. Then Claude Haiku,
 through your Claude Code, with Wisdom's read-only `ledger` tool as its only tool, reads those
 windows and writes the guide. Wisdom checks that it covers every piece and that every citation
@@ -177,7 +179,7 @@ exists, belongs to one of the commit's sessions and sits inside its window.
 | 4.5 | A Codex agent commits; a Pi agent commits | Each record | Same as 4.1 |
 | 4.6 | **You** commit an agent's edit | The record | A guide too |
 | 4.7 | You commit only your own edit | The record; `jobs.log` | `not recorded`; `no guide (no agent work)` |
-| 4.8 | `wisdom guide off`; an agent commits | `jobs.log`; glance | `guide by Wisdom, no model (wisdom guide off)` in about a second; each piece `Made by … Asked in …` |
+| 4.8 | `wisdom guide off`; an agent commits | `jobs.log`; glance | `guide by Wisdom, no model` in about a second; each piece `Made by … Asked in …` |
 | 4.9 | Set `"guides": { "command": "codex exec --skip-git-repo-check -" }` in `wisdom-team.yaml`; an agent edits; commit | `jobs.log`; glance | `guide by codex exec --skip-git-repo-check - (model not named)`; no cost shown (only Claude Code reports one). The switch and writer are fixed when you commit, so restoring the file right after is safe |
 | 4.10 | In a terminal without `claude` on PATH, a Pi agent edits; commit | glance | `guide · none: no guide writer: Claude Code is not installed and wisdom-team.yaml names no guides.command`. Do not run `wisdom connect` in that terminal |
 | 4.11 | `git commit --amend`; rebase a branch | Message; records | The same `Wisdom-Record:` line; a new record under each new hash |
@@ -216,7 +218,7 @@ workflow instead (`npm install -g ./<file>.tgz`): never publish a test version.
 | --- | --- | --- | --- |
 | 6.1 | Push the workflow | The Actions tab | Runs on each PR |
 | 6.2 | PR with an agent commit and a model guide | The check | Green: `agent work · guide by … · 1 sessions` |
-| 6.3 | A guide-off agent commit (4.8) | The check | Green, with a warning: `guide by Wisdom, no model (wisdom guide off)` |
+| 6.3 | A guide-off agent commit (4.8) | The check | Green, with a warning: `guide by Wisdom, no model` |
 | 6.3b | An agent commit with no writer (4.10) | The check | Red: `agent work without a guide (no guide writer …)` |
 | 6.4 | An agent commit whose session stayed home (5.5) | The check | Red: `session … is not on origin` |
 | 6.5 | A commit made with `wisdom team hooks off` | The check | `no record: …`, not counted as red |
