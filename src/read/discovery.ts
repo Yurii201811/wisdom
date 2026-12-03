@@ -567,7 +567,7 @@ export function renderRecord(record: CommitRecord, version: number | undefined, 
     for (const line of guide.text.replace(/\s+$/, '').split(/\r?\n/)) lines.push(line ? INDENT + line : '');
   } else if (record.guideMissing) lines.push('', `guide · none: ${record.guideMissing}`);
   else if (local && stores && agentWork(record)) {
-    lines.push('', `guide · plain, built from the record now, no model · derived, not evidence · not stored; a model guide on request: wisdom guide ${commit.sha.slice(0, 12)}`);
+    lines.push('', `guide · plain, built from the record now, no model · derived, not evidence · not stored; a model guide on request: wisdom guide ${commit.sha.slice(0, 12)} --model`);
     for (const line of plainGuide(record, stores).replace(/\s+$/, '').split(/\r?\n/)) lines.push(line ? INDENT + line : '');
   }
   return lines;

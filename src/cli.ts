@@ -22,7 +22,7 @@ import { prCheck } from './team/team.js';
 import { relink, setSync, syncOn, workflowFile, writeWorkflow } from './team/relink.js';
 import { oldPolicyNote, POLICY_FILE, policyCommands, readPolicy, trustCommands, trusted, writePolicy } from './team/gitrefs.js';
 import { guideCommit, installHooks, LOCAL_HOOKS, pushNotes, removeHooks, runGitHook } from './team/githooks.js';
-import { guidesOn, setGuides } from './team/guides.js';
+import { modelOn, setModel } from './team/guides.js';
 import { problemSummary, writtenBy } from './team/plain.js';
 import { serveMcp } from './service/mcp.js';
 import { findDataDir, marker, movedFrom } from './core/paths.js';
@@ -72,15 +72,15 @@ Team mode (a repository with wisdom-team.yaml)
                                   connect turn them on in a team-mode repository)
   wisdom team trust               Read the commands wisdom-team.yaml runs on this machine (check,
                                   guides.command) and let them run; asked again if one changes
-  wisdom guide on|off             Whether a model (Haiku 5.5, or guides.model: wisdom-team.yaml's
-                                  in team mode, wisdom.yaml's in local mode) writes a guide after
-                                  each commit, reading its sessions since your last commit. Off by default.
-                                  Team mode: off, Wisdom writes a plain guide from the record, and
-                                  a push never waits for a model. Local mode: on installs one post-commit hook,
-                                  changes no commit message and pushes nothing
-  wisdom guide <commit>           Have a model write that commit's guide now, any mode, from its
-                                  record's window. Without one, glance --commit shows a plain
-                                  guide built from the record in local mode
+  wisdom guide <commit>           Write that commit's guide now, before its push: plain, from the
+                                  record, or by a model (--model). --ignore "<session>: <reason>"
+                                  leaves a whole session out, and the guide says so (repeatable)
+  wisdom guide model enable|disable
+                                  Whether a model (Haiku 5.5, or guides.model: wisdom-team.yaml's
+                                  in team mode, wisdom.yaml's in local mode) writes the guide after
+                                  each commit, instead of the plain one. Disabled by default, so a
+                                  push never waits for a model. Local mode: enabling installs one
+                                  post-commit hook, changes no commit message and pushes nothing
   wisdom check --range A..B       In CI: each agent commit has a guide, its sessions are pushed
   wisdom team relink --range A..B Link commits GitHub or a rewrite gave a new sha to the records of
                                   the commits they came from (the CI job after a merge runs it);
@@ -136,7 +136,7 @@ async function main(): Promise<void> {
       data: { type: 'string' }, port: { type: 'string' }, cwd: { type: 'string' }, 'pi-entry': { type: 'string' },
       help: { type: 'boolean' }, version: { type: 'boolean' }, capture: { type: 'string' }, commit: { type: 'string' }, remote: { type: 'string' }, range: { type: 'string' }, from: { type: 'string' }, at: { type: 'string' },
       'claude-bin': { type: 'string' }, 'no-dashboard': { type: 'boolean' }, 'commit-map': { type: 'string' }, out: { type: 'string' }, redact: { type: 'boolean' }, 'keep-secrets': { type: 'boolean' }, json: { type: 'boolean' }, 'codex-bin': { type: 'string' }, 'setup-hooks': { type: 'boolean' }, 'trust-all-hooks': { type: 'boolean' }, emit: { type: 'boolean' },
-      public: { type: 'boolean' }, main: { type: 'string' },
+      public: { type: 'boolean' }, main: { type: 'string' }, model: { type: 'boolean' }, ignore: { type: 'string', multiple: true },
     } });
   const [command, first] = positionals;
   if (values.version) { console.log(wisdomVersion()); return; }
@@ -153,7 +153,7 @@ async function main(): Promise<void> {
     share: ['cwd', 'port', 'out', 'redact', 'keep-secrets'], import: ['cwd', 'port'], export: ['cwd', 'port', 'out', 'redact', 'keep-secrets'],
     clone: ['cwd', 'port', 'pi-entry', 'claude-bin', 'codex-bin', 'trust-all-hooks'],
     glance: ['cwd', 'commit', 'from', 'at'], open: ['cwd', 'capture', 'from', 'at'],
-    guide: ['cwd'], check: ['cwd', 'range', 'remote'], team: ['cwd', 'remote', 'range', 'commit-map'],
+    guide: ['cwd', 'model', 'ignore'], check: ['cwd', 'range', 'remote'], team: ['cwd', 'remote', 'range', 'commit-map'],
   };
   const allowed = options[command];
   if (!allowed) throw new Error(['start', 'stop', 'status'].includes(command) ? `Unknown command: ${command}. Did you mean: wisdom daemon ${command}?` : `Unknown command: ${command}. Run: wisdom --help`);
@@ -447,16 +447,16 @@ function makeProject(project: string): { dataDir: string; fresh: boolean; settin
 }
 
 /** In a team-mode repository, Wisdom's git hooks; in a local one, only the post-commit hook,
- * and only when the person turned guides on (wisdom guide on). Run again, it repairs them. */
+ * and only when the person enabled the guide model (wisdom guide model enable). Run again, it repairs them. */
 function teamHooks(project: string, dataDir: string): void {
   try {
     const policy = readPolicy(project);
     if (!policy) {
       const old = oldPolicyNote(project);
       if (old) console.log(old);
-      if (!guidesOn(dataDir)) return;
+      if (!modelOn(dataDir)) return;
       const { dir } = installHooks(project, dataDir, LOCAL_HOOKS);
-      console.log(`Guides after each commit are on (wisdom guide on): Wisdom's post-commit hook is in ${dir}. Turn it off with: wisdom guide off`);
+      console.log(`A model writes a guide after each commit (wisdom guide model enable): Wisdom's post-commit hook is in ${dir}. Stop it with: wisdom guide model disable`);
       return;
     }
     const { dir, chained } = installHooks(project, dataDir);
@@ -841,37 +841,41 @@ async function trustTeamCommands(project: string, dataDir: string): Promise<numb
 
 /** guide, check and team. Settings change files here; sharing asks the daemon, which holds
  * the recordings and teammates' copies. */
-async function teamCommand(command: string, args: string[], values: { remote?: string }, dataDir: string): Promise<number> {
+async function teamCommand(command: string, args: string[], values: { remote?: string; model?: boolean; ignore?: string[] }, dataDir: string): Promise<number> {
   const project = path.dirname(dataDir);
   const [action, session] = args;
   if (command === 'guide') {
-    if (!action) throw new Error('Use: wisdom guide on|off, or wisdom guide <commit> to have a model write one commit\'s guide now. A commit\'s guide is shown by wisdom glance --commit <commit>.');
+    if (!action) throw new Error('Use: wisdom guide <commit> [--model] [--ignore "<session>: <reason>"], or wisdom guide model enable|disable. A commit\'s guide is shown by wisdom glance --commit <commit>.');
+    if (action === 'on' || action === 'off') throw new Error(`wisdom guide ${action} is now: wisdom guide model ${action === 'on' ? 'enable' : 'disable'}. Every agent commit has a guide; this is only whether a model writes it.`);
+    if (action === 'model' && session !== 'enable' && session !== 'disable') throw new Error('Use: wisdom guide model enable|disable');
+    if (action !== 'model' && session) throw new Error('Unexpected positional arguments');
+    if (action === 'model' && (values.model || values.ignore)) throw new Error('--model and --ignore go with wisdom guide <commit>.');
     const team = !!readPolicy(project);
-    if (action === 'on' || action === 'off') {
-      setGuides(dataDir, action === 'on');
+    if (action === 'model') {
+      setModel(dataDir, session === 'enable');
       if (team) {
-        console.log(action === 'on' ? `A model writes the guides of your commits with agent work, reading their sessions since your previous commit (${guideModel(project)} through your Claude Code, unless wisdom-team.yaml names another writer). A push waits for guides still being written. Turn it off with: wisdom guide off`
-          : 'No model writes your commit guides: Wisdom writes a plain one from each commit\'s record, citing the steps that made it and quoting what was asked in their turns. It costs nothing and does not explain why beyond those requests. For one commit, before you push it: wisdom guide <commit>');
+        console.log(session === 'enable' ? `A model writes the guides of your commits with agent work, reading their sessions since your previous commit (${guideModel(project)} through your Claude Code, unless wisdom-team.yaml names another writer). A push waits for guides still being written. Stop it with: wisdom guide model disable`
+          : 'No model writes your commit guides: Wisdom writes a plain one from each commit\'s record, naming the turns that made it and quoting what was asked in each. It costs nothing and does not explain why beyond those requests. For one commit, before you push it: wisdom guide <commit> --model');
         return 0;
       }
-      if (action === 'off') {
+      if (session === 'disable') {
         const removed = removeHooks(project, LOCAL_HOOKS);
         console.log(`No model writes guides after your commits${removed.length ? '; Wisdom\'s post-commit hook is removed' : ''}. `
-          + 'wisdom glance --commit still shows a plain guide built from the record, and wisdom guide <commit> writes a model guide on request.');
+          + 'wisdom glance --commit still shows a plain guide built from the record, and wisdom guide <commit> --model writes a model guide on request.');
         return 0;
       }
       try {
         const { dir, chained } = installHooks(project, dataDir, LOCAL_HOOKS);
         console.log(`After each commit with agent work, a model now writes its guide (${guideModel(project)} through your Claude Code), reading its sessions since your previous commit. `
           + `Wisdom's post-commit hook is in ${dir}${chained.length ? ' (your own post-commit still runs first)' : ''}. `
-          + 'Your commit messages are not changed, and nothing is pushed: guides stay in this clone\'s refs/wisdom. Turn it off with: wisdom guide off');
+          + 'Your commit messages are not changed, and nothing is pushed: guides stay in this clone\'s refs/wisdom. Stop it with: wisdom guide model disable');
         return 0;
       } catch (error) {
-        console.log(`Guides after each commit are on, but the hook that starts them is not installed. ${error instanceof Error ? error.message : error}`);
+        console.log(`The guide model is enabled, but the hook that starts them is not installed. ${error instanceof Error ? error.message : error}`);
         return 1;
       }
     }
-    const record = guideCommit(dataDir, action);
+    const record = guideCommit(dataDir, action, { ...(values.model ? { model: true } : {}), ...(values.ignore ? { ignore: values.ignore } : {}) });
     const sha = record.commit.sha.slice(0, 12);
     console.log(`Guide written by ${writtenBy(record.guide!)} for ${sha} · ${record.guide!.problems.length ? `did not pass Wisdom's check: ${problemSummary(record.guide!.problems)}` : 'it passed Wisdom\'s check.'}`);
     console.log(`Kept in refs/wisdom/records/${record.commit.sha}${team ? ', and sent with your next push, when it becomes final if it passed. CI does not run for a guide alone: re-run the check after that push.' : ', on this machine only'}. Read it: wisdom glance --commit ${sha}`);

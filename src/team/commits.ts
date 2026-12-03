@@ -406,9 +406,11 @@ export interface RecordSession { id: string; harness: string; recorder?: string;
  * up to this commit. With no such commit, `since` is absent and the sessions are read from
  * their start. */
 export interface RecordWindow { since?: { commit: string; at: string }; until: string }
-/** A guide is written by a model for reviewers, from the record and the steps it cites. It is
- * derived, never evidence: Wisdom checks that it covers every item and that each citation
- * exists, and keeps what that check found. */
+/** A session left out of a guide (wisdom guide --ignore), and the reason given with the command. */
+export interface IgnoredSession { session: string; reason: string }
+/** A guide points reviewers to the turns that made a commit: plain, from the record, or written by
+ * a model. It is derived, never evidence: Wisdom checks that it covers every item and that each
+ * citation exists, and keeps what that check found. */
 export interface RecordGuide { text: string; writtenAt: string; writer: string; problems: string[]; derived: true;
   /** The git name of the person whose machine wrote it, in team mode: git does not verify it. */
   by?: string;
@@ -416,7 +418,9 @@ export interface RecordGuide { text: string; writtenAt: string; writer: string; 
   seconds?: number; costUsd?: number;
   /** Of `items` the commit's guide answers, how many the model left out and Wisdom filled from
    * the plain guide (guides.ts fillFromPlain). Absent when the model answered them all. */
-  filled?: number; items?: number }
+  filled?: number; items?: number;
+  /** Sessions it leaves out. Wisdom lists them in the guide, and they are pushed like any other. */
+  ignored?: IgnoredSession[] }
 
 /** Kept in `refs/wisdom/records/<commit>` (record.json), made when the commit is noticed. */
 export interface CommitRecord {
@@ -440,7 +444,7 @@ export interface CommitRecord {
   /** What the guide covers; set on records kept at commit time. */
   window?: RecordWindow;
   guide?: RecordGuide;
-  /** Why there is no guide, when it is on purpose (the person turned guides off) or failed. */
+  /** Why there is no guide, when its writer failed or was not there. */
   guideMissing?: string;
 }
 

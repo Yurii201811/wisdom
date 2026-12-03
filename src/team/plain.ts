@@ -1,5 +1,5 @@
 import { EvidenceReader } from '../storage/evidence.js';
-import type { CommitRecord } from './commits.js';
+import type { CommitRecord, IgnoredSession } from './commits.js';
 import type { SessionStore } from '../storage/store.js';
 
 /** A commit's items and the plain guide: what a commit's record says, in sentences, with no
@@ -20,10 +20,10 @@ export interface Item { key: string; label: string; recorded: boolean; steps: nu
 export const GROUP_AFTER = 30;
 const LISTED_FILES = 8;
 
-/** One item per piece of each file, or the whole file when it has no pieces. A commit with more
+/** The items of a guide written before 0.6.2, kept so those guides are still checked as they were.
+ * One item per piece of each file, or the whole file when it has no pieces. A commit with more
  * than GROUP_AFTER of them gets one item per set of steps that made two or more pieces, listing
- * their files; a piece made by steps no other piece shares keeps its own item. The writer, the
- * plain guide and the check all use this list, so they agree on it. */
+ * their files; a piece made by steps no other piece shares keeps its own item. */
 export function items(record: CommitRecord): Item[] {
   const each = pieceItems(record);
   if (each.length <= GROUP_AFTER) return each.map(({ item }) => item);
@@ -68,6 +68,106 @@ function pieceItems(record: CommitRecord): { item: Item; path: string; why: stri
   });
 }
 
+// ---------- turns: what a guide is written about ----------
+
+/** A step's turn: t3/c2 is in t3; a subagent's call is in a1; outside stays. A guide points to
+ * turns, never to a single call (policy 6.13). */
+export const turnOf = (position: string) => position.split('/')[0];
+
+/** A session's first characters, enough to tell it from the commit's other sessions. */
+export function shortId(record: CommitRecord, id: string): string {
+  let length = 8;
+  while (length < id.length && record.sessions.some(s => s.id !== id && s.id.startsWith(id.slice(0, length)))) length++;
+  return id.slice(0, length);
+}
+
+/** Each piece of the commit, or a whole file without pieces, with the turns that made it. */
+interface Part { path: string; turns: { session: string; turn: string; seen: boolean }[]; why: string; lines: number }
+function parts(record: CommitRecord): Part[] {
+  const turns = (indexes: number[]) => {
+    const found: Part['turns'] = [];
+    for (const k of indexes) {
+      const step = record.steps[k], turn = turnOf(step.position), seen = step.attribution === 'observed-during-tool';
+      const had = found.find(t => t.session === step.session && t.turn === turn);
+      if (had) had.seen ||= seen; else found.push({ session: step.session, turn, seen });
+    }
+    return found;
+  };
+  return record.files.flatMap((file): Part[] => file.pieces
+    ? file.pieces.map(piece => ({ path: file.path, turns: turns(piece.steps), why: 'not recorded', lines: piece.steps.length ? piece.unexplained : 0 }))
+    : [{ path: file.path, turns: turns(file.chain), lines: 0,
+        why: file.note === 'outside-project' ? 'outside this project' : file.note === 'not-watched' ? 'excluded from recording' : 'not recorded' }]);
+}
+
+const listed = (files: string[]) => {
+  const each = [...new Set(files)];
+  return each.slice(0, LISTED_FILES).join(', ') + (each.length > LISTED_FILES ? `, and ${each.length - LISTED_FILES} more` : '');
+};
+const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+export interface TurnItem { key: string; label: string; recorded: boolean; session?: string; turn?: string; seen?: boolean }
+
+/** A guide's items: one per turn that made part of the commit, in the order of the commit's files,
+ * then one per reason a part has no recording, so none can disappear. The writer, the plain guide
+ * and the check all use this list. A part only ignored sessions made is under "Not read" instead. */
+export function turnItems(record: CommitRecord, ignored: IgnoredSession[] = []): TurnItem[] {
+  const left = new Set(ignored.map(entry => entry.session));
+  const made = new Map<string, TurnItem & { files: string[] }>();
+  const none = new Map<string, string[]>();
+  const partly: { path: string; lines: number }[] = [];
+  for (const part of parts(record)) {
+    if (!part.turns.length) (none.get(part.why) ?? none.set(part.why, []).get(part.why)!).push(part.path);
+    else if (part.lines) partly.push(part);
+    for (const { session, turn, seen } of part.turns) {
+      if (left.has(session)) continue;
+      const key = `${turn} in session ${shortId(record, session)}`;
+      const item = made.get(key) ?? made.set(key, { key, label: '', recorded: true, session, turn, seen: false, files: [] }).get(key)!;
+      item.seen ||= seen;
+      item.files.push(part.path);
+    }
+  }
+  const items: TurnItem[] = [...made.values()].map(({ files, ...item }) => ({ ...item,
+    label: `${count(files.length, 'piece')} in ${listed(files)}${item.seen ? '' : ' · changed outside any recorded step'}` }));
+  for (const [why, files] of none) items.push({ key: why, recorded: false, label: `${count(files.length, 'piece')} in ${listed(files)}` });
+  if (partly.length) items.push({ key: 'partly not recorded', recorded: false,
+    label: `${count(partly.reduce((sum, part) => sum + part.lines, 0), 'line')} in ${listed(partly.map(part => part.path))}` });
+  return items;
+}
+
+/** The line of one ignored session, with Wisdom's own count, up to the reason. */
+export function notReadLine(record: CommitRecord, session: string): string {
+  const all = parts(record);
+  const by = all.filter(part => part.turns.some(t => t.session === session));
+  const alone = by.filter(part => part.turns.every(t => t.session === session)).length;
+  return `- ${shortId(record, session)} · worked on ${by.length} of ${count(all.length, 'piece')}, ${alone} of them alone`;
+}
+
+/** The section that says which sessions a guide leaves out. Wisdom writes it, never a model. */
+export const notRead = (record: CommitRecord, ignored: IgnoredSession[]) => ignored.length
+  ? ['', '## Not read', ...ignored.map(({ session, reason }) => `${notReadLine(record, session)} · "${reason}" (reason given with the command)`)].join('\n') + '\n' : '';
+
+/** Sessions to leave out, as the command names them: "<session>: <reason>". Whole sessions only,
+ * each with a reason, and one that made part of the commit must remain. */
+export function readIgnored(record: CommitRecord, given: string[]): IgnoredSession[] {
+  const ignored: IgnoredSession[] = [];
+  for (const each of given) {
+    const match = /^\s*([^\s:]+)\s*:\s*([^]*)$/.exec(each);
+    const reason = match?.[2].replace(/\s+/g, ' ').trim();
+    if (!match || !reason) throw new Error(`--ignore needs a session and a reason: --ignore "<session>: <reason>". It was given "${each}".`);
+    const name = match[1];
+    if (/[/\\]/.test(name) || /^t\d+$/.test(name)) throw new Error(`--ignore leaves out whole sessions, never a turn or a call ("${name}").`);
+    if (reason.length > 300) throw new Error('The reason given with --ignore can be at most 300 characters.');
+    const found = record.sessions.filter(s => s.id === name || (name.length >= 8 && s.id.startsWith(name)));
+    const all = record.sessions.map(s => shortId(record, s.id)).join(', ');
+    if (found.length !== 1) throw new Error(found.length ? `More than one session of this commit starts with ${name}.`
+      : `${name} is not a session of this commit. Its sessions (8 or more characters): ${all}.`);
+    if (ignored.some(entry => entry.session === found[0].id)) throw new Error(`${name} is ignored twice.`);
+    ignored.push({ session: found[0].id, reason });
+  }
+  if (ignored.length && !turnItems(record, ignored).some(item => item.recorded)) throw new Error('At least one session that made part of this commit must remain.');
+  return ignored;
+}
+
 /** The person's request that opened a turn, by its position (t3 or t3/c2). */
 export function turnRequest(store: SessionStore, id: string, position: string): string | undefined {
   const turn = /^t(\d+)/.exec(position)?.[1];
@@ -80,14 +180,13 @@ export function turnRequest(store: SessionStore, id: string, position: string): 
 
 const REQUEST_CHARS = 300;
 
-/** Each item's steps, cited, with the request of the turn each was made in. It says what and
- * where, never why beyond those requests. A long request is cut, and the cut says how to read
- * the rest. `stores` finds the store that holds a session; a session not found here gets its
- * step cited without its request. */
-export function plainGuide(record: CommitRecord, stores: (id: string) => SessionStore | undefined): string {
-  const out = ['## Summary', plainSummary(record), '', '## Items'];
-  for (const lines of plainItems(record, stores).values()) out.push(...lines);
-  return out.join('\n') + '\n';
+/** Each turn that made part of the commit, with its request. It says what and where, never why
+ * beyond those requests. A long request is cut, and the cut says how to read the rest. `stores`
+ * finds the store that holds a session; a turn of a session not found here has no request. */
+export function plainGuide(record: CommitRecord, stores: (id: string) => SessionStore | undefined, ignored: IgnoredSession[] = []): string {
+  const out = ['## Summary', plainSummary(record), '', '## Turns'];
+  for (const lines of plainItems(record, stores, ignored).values()) out.push(...lines);
+  return out.join('\n') + '\n' + notRead(record, ignored);
 }
 
 /** What a filled item's paragraph starts with (guides.ts fillFromPlain), so a reader tells it from the model's. */
@@ -120,37 +219,22 @@ export function problemSummary(problems: string[], examples = 3): string {
 
 /** The plain guide's summary line. */
 export const plainSummary = (record: CommitRecord) => `${record.commit.subject.split('\n')[0]}. Written by Wisdom from the commit's record, without a model: `
-  + 'which recorded step made each piece and what was asked in that turn. It does not say why beyond those requests.';
+  + 'the turns that made it and what was asked in each. It does not say why beyond those requests.';
 
 /** Each item of the plain guide by its key: its `- key · label` line and its paragraph. A model's
  * guide that leaves items out has them filled from here (guides.ts fillFromPlain). */
-export function plainItems(record: CommitRecord, stores: (id: string) => SessionStore | undefined): Map<string, string[]> {
-  const asked = new Map<string, string | undefined>();
-  const request = (session: string, position: string) => {
-    const turn = /^t\d+/.exec(position)?.[0];
-    if (!turn) return undefined;
-    const key = `${session}:${turn}`;
-    if (!asked.has(key)) { const store = stores(session); asked.set(key, store ? turnRequest(store, session, position) : undefined); }
-    const text = asked.get(key)?.replace(/\s+/g, ' ').trim();
-    if (!text) return undefined;
-    const quoted = text.length > REQUEST_CHARS
-      ? `"${text.slice(0, REQUEST_CHARS)}" [… ${text.length - REQUEST_CHARS} more characters: open ${turn} to read it all]` : `"${text}"`;
-    return `Asked in ${turn}: ${quoted}`;
-  };
+export function plainItems(record: CommitRecord, stores: (id: string) => SessionStore | undefined, ignored: IgnoredSession[] = []): Map<string, string[]> {
   const out = new Map<string, string[]>();
-  for (const item of items(record)) {
+  for (const item of turnItems(record, ignored)) {
     const head = `- ${item.key} · ${item.label}`;
-    if (!item.steps.length) { out.set(item.key, [head, `  ${item.label === 'not recorded' ? 'No recording explains this change.' : `Not recorded: ${item.label}.`}`]); continue; }
-    const sentences: string[] = [];
-    for (const k of item.steps) {
-      const step = record.steps[k];
-      const harness = record.sessions.find(s => s.id === step.session)?.harness;
-      const cite = `[${step.position} ${step.session.slice(0, 8)}]`;
-      sentences.push(step.attribution === 'observed-during-tool' ? `Made by ${cite}${harness ? ` (${harness})` : ''}.` : `Changed outside any recorded step, seen at ${cite}.`);
-      const said = request(step.session, step.position);
-      if (said && !sentences.includes(`${said}.`)) sentences.push(`${said}.`);
-    }
-    out.set(item.key, [head, `  ${sentences.join(' ')}`]);
+    if (!item.recorded) { out.set(item.key, [head, '  No recording explains this.']); continue; }
+    const harness = record.sessions.find(s => s.id === item.session)?.harness;
+    const cite = `[${item.turn} ${shortId(record, item.session!)}]`;
+    const store = stores(item.session!);
+    const text = store ? turnRequest(store, item.session!, item.turn!)?.replace(/\s+/g, ' ').trim() : undefined;
+    const asked = !text ? '' : text.length > REQUEST_CHARS
+      ? ` Asked: "${text.slice(0, REQUEST_CHARS)}" [… ${text.length - REQUEST_CHARS} more characters: open ${item.turn} to read it all].` : ` Asked: "${text}".`;
+    out.set(item.key, [head, `  ${item.seen ? `Made in ${cite}` : `Changed outside any recorded step, seen at ${cite}`}${harness ? ` (${harness})` : ''}.${asked}`]);
   }
   return out;
 }

@@ -8,7 +8,9 @@ import { startDetached } from '../service/client.js';
 import { agentWork, readCommit, type CommitRecord, type RecordGuide } from './commits.js';
 import { commitFiles, FETCHED_RECORDS, git, gitIdentity, gitText, listRefs, oldPolicyNote, patchId, readFile, readPolicy, recordIds, recordRef, recorderId, remoteRef, resolve, setRef, teamCommit, type Policy } from './gitrefs.js';
 import { writeGuide } from './writer.js';
-import { guidesOn } from './guides.js';
+import { modelOn } from './guides.js';
+import { readIgnored } from './plain.js';
+import { plainWritten } from './writer.js';
 import { problemSummary, writtenBy } from './plain.js';
 import { fetchOnly, finalGuide, passed, push, pushHistory, pushLinks, remoteRefs, type PushResult } from './team.js';
 import { parseRewrites, writeLink } from './links.js';
@@ -34,13 +36,13 @@ function readStdin(): string {
  * (Husky's `.husky/`) is shared with the team, so Wisdom does not write into it. None of them
  * ever fails a commit or a push: CI is where a missing guide is enforced.
  *
- * In local mode there are none, unless the person runs `wisdom guide on`: then only
+ * In local mode there are none, unless the person runs `wisdom guide model enable`: then only
  * post-commit, so a model writes a guide after each commit. The commit message stays as it
  * is, and nothing is pushed: the record and its guide live in this clone's refs/wisdom.
  */
 
 export const HOOKS = ['prepare-commit-msg', 'post-commit', 'post-rewrite', 'pre-push'] as const;
-/** The one hook `wisdom guide on` installs in a local-mode repository. */
+/** The one hook `wisdom guide model enable` installs in a local-mode repository. */
 export const LOCAL_HOOKS = ['post-commit'] as const;
 type HookName = typeof HOOKS[number];
 const MARK = '# wisdom team-mode hook';
@@ -57,7 +59,7 @@ export function hooksInstalled(project: string): boolean {
   try { const dir = hooksDir(project); return HOOKS.every(name => ours(path.join(dir, name))); } catch { return false; }
 }
 
-/** Wisdom's post-commit hook keeps each commit's record (team mode, or local `wisdom guide on`). */
+/** Wisdom's post-commit hook keeps each commit's record (team mode, or local `wisdom guide model enable`). */
 export function postCommitInstalled(project: string): boolean {
   try { return ours(path.join(hooksDir(project), 'post-commit')); } catch { return false; }
 }
@@ -72,7 +74,7 @@ function script(name: string, dataDir: string): string {
     ? 'input=$(cat)\nif [ -x "$0.pre-wisdom" ]; then printf \'%s\\n\' "$input" | "$0.pre-wisdom" "$@" || exit $?; fi\n'
     : 'if [ -x "$0.pre-wisdom" ]; then "$0.pre-wisdom" "$@" || exit $?; fi\n';
   const run = stdin ? `printf '%s\\n' "$input" | ${call} || true` : `${call} </dev/null || true`;
-  return `#!/bin/sh\n${MARK}: ${name}. Remove with: wisdom team hooks off (team mode) or wisdom guide off (local mode)\n${chain}${run}\nexit 0\n`;
+  return `#!/bin/sh\n${MARK}: ${name}. Remove with: wisdom team hooks off (team mode) or wisdom guide model disable (local mode)\n${chain}${run}\nexit 0\n`;
 }
 
 export function installHooks(project: string, dataDir: string, names: readonly HookName[] = HOOKS): { dir: string; chained: string[] } {
@@ -129,7 +131,7 @@ export interface JobSettings { guides: boolean; writer?: Policy['guides'] }
 /** The guide switch and writer now, for a job about to start. */
 function settingsNow(project: string, dataDir: string): JobSettings {
   const policy = readPolicy(project);
-  return { guides: guidesOn(dataDir), ...(policy?.guides ? { writer: policy.guides } : {}) };
+  return { guides: modelOn(dataDir), ...(policy?.guides ? { writer: policy.guides } : {}) };
 }
 
 function readJob(dataDir: string, sha: string): Job | undefined {
@@ -215,9 +217,8 @@ function keepGuide(project: string, sha: string, written: { guide?: RecordGuide;
 }
 
 /** Keep the record for one commit, unless one is kept already, then have its guide written
- * and kept with it, unless it has one. `requested` (wisdom guide <commit>) has a model write the
- * guide even when one is there; `guide: false` keeps the record only. */
-export function recordCommit(dataDir: string, sha: string, options: { requested?: boolean; guide?: boolean; settings?: JobSettings } = {}): CommitRecord {
+ * and kept with it, unless it has one. `guide: false` keeps the record only. */
+export function recordCommit(dataDir: string, sha: string, options: { guide?: boolean; settings?: JobSettings } = {}): CommitRecord {
   const project = path.dirname(dataDir);
   const current = readPolicy(project);
   // The writer as it was at the commit, when the job carries it.
@@ -238,9 +239,9 @@ export function recordCommit(dataDir: string, sha: string, options: { requested?
       if (id) record.patchId = id;
       keepRecord(project, sha, record);
     }
-    if (options.guide !== false && (options.requested || (!record.guide && !record.guideMissing))) {
-      const written = writeGuide(store, record, dataDir, policy, options.requested, options.settings?.guides);
-      if (written.guide || written.missing) record = keepGuide(project, sha, written, policy, !!options.requested);
+    if (options.guide !== false && !record.guide && !record.guideMissing) {
+      const written = writeGuide(store, record, dataDir, policy, options.settings?.guides ?? modelOn(dataDir));
+      if (written.guide || written.missing) record = keepGuide(project, sha, written, policy, false);
     }
     return record;
   } finally { store.close(); }
@@ -255,14 +256,16 @@ function madeHere(project: string, sha: string): boolean {
   return !me || committer === me;
 }
 
-/** `wisdom guide <commit>`: a model writes the guide of one commit now, from its kept record
- * and the window stored in it, in any mode. It replaces a guide already there, as a new
+/** `wisdom guide <commit>`: write the guide of one commit now, from its kept record and the window
+ * stored in it, in any mode: by a model with `--model` or when the person enabled it, else plain.
+ * `ignore` leaves whole sessions out, for this writing only. A plain guide never replaces a model's
+ * that passed. It replaces a guide already there, as a new
  * version of the record's ref, unless that guide passed its check and was pushed: then it is
  * final (policy 6.12). While it writes it is a job like the one after a commit, so a push waits
  * for it and a second writer is refused. A commit of yours whose job after the commit died gets its
  * record kept now (`record kept later`). It refuses, and writes nothing, when the commit has
  * no record and is not yours, has no agent work, or a session it must read is no longer here. */
-export function guideCommit(dataDir: string, ref: string): CommitRecord {
+export function guideCommit(dataDir: string, ref: string, options: { model?: boolean; ignore?: string[] } = {}): CommitRecord {
   const project = path.dirname(dataDir);
   let sha: string;
   try { sha = gitText(project, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]); } catch { throw new Error(`${ref} is not a commit here.`); }
@@ -290,14 +293,17 @@ export function guideCommit(dataDir: string, ref: string): CommitRecord {
     + `wisdom glance --commit ${short} works out its pieces now, but a guide needs the kept record and its window.`);
   const record = JSON.parse(bytes.toString('utf8')) as CommitRecord;
   if (!agentWork(record)) throw new Error(`${short} has no recorded agent work, so there is nothing for a guide to explain.`);
+  const ignored = readIgnored(record, options.ignore ?? []);
+  const model = options.model ?? modelOn(dataDir);
+  if (!model && record.guide && passed(record.guide) && !plainWritten(record.guide)) throw new Error(`${short} has a guide by ${writtenBy(record.guide)}, and a plain one does not replace it. Have a model write it again: wisdom guide ${short} --model`);
   const store = new ReadStore(dataDir);
   try {
     const here = new Set(store.database.manifests().map(m => m.captureId));
-    const gone = record.sessions.filter(session => !here.has(session.id)).map(session => session.id);
+    const gone = record.sessions.filter(session => !here.has(session.id) && !ignored.some(entry => entry.session === session.id)).map(session => session.id);
     if (gone.length) throw new Error(`No guide written: the guide must read ${gone.length === 1 ? 'session' : 'sessions'} ${gone.join(', ')}, `
       + `which ${gone.length === 1 ? 'is' : 'are'} no longer recorded here (deleted, or made on another machine). The record stays as it is.`);
     writeJob(dataDir, { sha, at: new Date().toISOString(), attempts: 1, pid: process.pid });
-    const { guide, missing } = writeGuide(store, record, dataDir, policy, true);
+    const { guide, missing } = writeGuide(store, record, dataDir, policy, model, ignored);
     if (!guide) throw new Error(`No guide written: ${missing ?? 'the writer gave none'}. The record stays as it is.`);
     if (passed(record.guide) && !passed(guide)) throw new Error(`The new guide did not pass its check (${problemSummary(guide.problems)}), so the one already there stays.`);
     const kept = keepGuide(project, sha, { guide }, policy, true);
@@ -403,10 +409,10 @@ export function pushNotes(result: Pick<PushResult, 'lost' | 'changed' | 'remote'
 export function runGitHook(name: string, args: string[], dataDir: string, log: (line: string) => void = line => process.stderr.write(line + '\n'), input?: string): void {
   const project = path.dirname(dataDir);
   try {
-    // Local mode runs only what `wisdom guide on` installed: the job after each commit. A job
+    // Local mode runs only what `wisdom guide model enable` installed: the job after each commit. A job
     // goes by the switch as it was at its commit.
     const snapshot = name === 'record' && args[0] ? readJob(dataDir, args[0])?.settings : undefined;
-    if (!readPolicy(project) && !((name === 'post-commit' && guidesOn(dataDir)) || (name === 'record' && (snapshot?.guides ?? guidesOn(dataDir))))) {
+    if (!readPolicy(project) && !((name === 'post-commit' && modelOn(dataDir)) || (name === 'record' && (snapshot?.guides ?? modelOn(dataDir))))) {
       if (name === 'record' && args[0]) dropJob(dataDir, args[0]);
       // Hooks a 0.6.0-beta.0 team setup installed still run: say once per push why nothing goes.
       const old = name === 'pre-push' ? oldPolicyNote(project) : undefined;

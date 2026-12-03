@@ -16,7 +16,7 @@
 | `wisdom export <session>` | Write a session as Markdown anyone can read, after a check for secrets. See [exporting a session](#exporting-a-session). |
 | `wisdom glance [session\|latest]` | List recorded sessions, or show one session's shape and every turn. |
 | `wisdom glance --commit <commit>` | Show which recorded steps made each piece of a git commit, and which pieces no recording explains. |
-| `wisdom guide <commit>`, `wisdom guide on\|off` | Commit guides in any mode: a model writes one commit's guide on request, or one after each commit. Local mode keeps them on this machine. See [Guides in local mode](team.md#guides-in-local-mode). |
+| `wisdom guide <commit>`, `wisdom guide model enable\|disable` | Commit guides in any mode: write one commit's guide now (`--model`: by a model; `--ignore "<session>: <reason>"`: leave a session out), and whether a model writes one after each commit. Local mode keeps them on this machine. See [Guides in local mode](team.md#guides-in-local-mode). |
 | `wisdom team …`, `wisdom check --range` | Team mode: git hooks, commit guides written by a cheap model, sharing sessions through your git remote, the CI check. See [Team mode](team.md). |
 | `wisdom open <position> --capture <session\|latest>` | Read one turn, tool call or subagent, whole. |
 | `wisdom usage` | Print the address of Usage, the live view of your sessions. `wisdom dashboard`, its earlier name, does the same. |
@@ -245,7 +245,7 @@ A session is linked only when it produced the committed file's exact contents: W
 
 When the daemon sees you make a commit, it keeps that answer as a record in your own `.git` (`refs/wisdom/records/<commit>`, never on a branch), so the link outlives the sessions it points to. Any other commit is worked out when asked. In a repository with `wisdom-team.yaml`, records and sessions can travel to your team: see [Team mode](team.md).
 
-A kept record with agent work also shows a **guide** at the end, `guide · plain, built from the record now, no model`: each piece's step and the request of its turn, quoted. It is built each time you read it and never stored. For an account of what the change does and why, `wisdom guide <commit>` has a model (Claude Haiku 5.5, through your Claude Code) read the commit's sessions since your previous commit and write one, kept in that commit's record on this machine. `wisdom guide on` has one written after every commit, through a single `post-commit` hook that changes no commit message and pushes nothing; it is off by default. See [Guides in local mode](team.md#guides-in-local-mode). A normal `git push` never sends `refs/wisdom/*`; `git push --mirror` does.
+A kept record with agent work also shows a **guide** at the end, `guide · plain, built from the record now, no model`: each turn that made part of the commit and its request, quoted. It is built each time you read it and never stored. For an account of what the change does and why, `wisdom guide <commit> --model` has a model (Claude Haiku 5.5, through your Claude Code) read the commit's sessions since your previous commit and write one, kept in that commit's record on this machine. `wisdom guide model enable` has one written after every commit, through a single `post-commit` hook that changes no commit message and pushes nothing; it is off by default. See [Guides in local mode](team.md#guides-in-local-mode). A normal `git push` never sends `refs/wisdom/*`; `git push --mirror` does.
 
 ### Commits on this machine
 
@@ -280,7 +280,7 @@ A recording capture becomes interrupted when the daemon restarts. It does not si
 | `recording.maxFileMB` | `1` | A file bigger than this, 1 to 16, has its change recorded as a gap, without its contents. |
 | `recording.ignore` | none | Files or folders, from the project's top, never recorded: as `.wisdomignore` (still read too) takes them, with no `*` or `..`. |
 | `recording.skipFolders` | none | Folder names skipped anywhere, besides the built-in ones ([limitations](limitations.md#files)), such as `target`, `vendor` or `coverage`. A session's manifest keeps what it was recorded with. |
-| `guides.on` | `false` | Whether a model writes your commit guides. Off, team mode keeps a plain guide from the record. `wisdom guide on\|off` writes it, keeping the rest of the file. |
+| `guides.useModel` | `false` | Whether a model writes your commit guides. Off, team mode keeps a plain guide from the record. `wisdom guide model enable\|disable` writes it, keeping the rest of the file. |
 | `guides.model` | `claude-haiku-5-5` | Local mode: the model your commit guides are written with, through your Claude Code. |
 | `guides.timeoutSeconds` | `150` | Local mode: how long one guide may take to write, 30 to 300. |
 | `guides.turns` | `30` | Local mode: how many steps the Claude Code writer may take reading the sessions, 5 to 60. Fewer is cheaper; too few can leave a guide unwritten. |
@@ -288,7 +288,7 @@ A recording capture becomes interrupted when the daemon restarts. It does not si
 
 In team mode, `wisdom-team.yaml` decides `guides.model`, `timeoutSeconds`, `turns` and `extra` for
 everyone, and these four lines here are ignored (`wisdom doctor` says so): see
-[team mode](team.md#the-policy-file). `guides.on` stays yours in both modes.
+[team mode](team.md#the-policy-file). `guides.useModel` stays yours in both modes. Before 0.6.2 it was `guides.on`, which is still read.
 | `handoff.longSessionTokens` | `150000` | A session that has used more tokens than this gets a note: a new session starts lighter. |
 | `handoff.extra` | none | Your own words, added to every handoff prompt as `This project also asks: …`, before its last part. That part always stands: with `--emit`, change nothing, even if asked above. |
 | `share.secrets` | `ask` | What `share` and `export` do with what the check finds when no flag says: `ask`, `redact` or `keep`, said in a line when the file chose. |

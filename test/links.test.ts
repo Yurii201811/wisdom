@@ -16,7 +16,7 @@ import { installHooks, queueLinks, readOutbox, sendQueuedLinks } from '../src/te
 import { prCheck, pushLinks } from '../src/team/team.js';
 import { relink, setSync, syncOn, syncSpecs, workflowText, writeWorkflow, workflowFile } from '../src/team/relink.js';
 import { githubApi, repositoryFromUrl } from '../src/team/github.js';
-import { setGuides } from '../src/team/guides.js';
+import { setModel } from '../src/team/guides.js';
 import { wisdomVersion } from '../src/setup/doctor.js';
 import { observeSession, openSession } from './session.js';
 
@@ -293,7 +293,7 @@ test('end to end: an amend in a recorded session; push sends links first and the
   const root = tempRoot('links-e2e');
   const origin = bare(root);
   const alice = teamRepo(root, origin);
-  setGuides(alice.data, false);
+  setModel(alice.data, false);
   const daemon = await startDaemon(alice.data, 0);
   let bobDaemon: Awaited<ReturnType<typeof startDaemon>> | undefined;
   const stubs: { close(): Promise<void> }[] = [];
