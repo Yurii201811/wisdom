@@ -241,7 +241,7 @@ src/format.ts · modify · +1 −0
 src/util.ts · modify · +1 −0 · not recorded
 ```
 
-A session is linked only when it produced the committed file's exact contents: Wisdom follows the recorded changes, by a hash of the whole file, from the parent's file to the committed one. `not recorded` means nothing recorded explains that piece. Linked worktrees are matched the same way, by contents.
+A session is linked only when it produced the committed file's exact contents: Wisdom follows the recorded changes, by a hash of the whole file, from the parent's file to the committed one. `not recorded` means nothing recorded explains that piece. A step that only put earlier content back, such as `git stash pop`, or only changed line endings is listed as `not credited`: the lines stay with the steps that wrote them. Linked worktrees are matched the same way, by contents.
 
 When the daemon sees you make a commit, it keeps that answer as a record in your own `.git` (`refs/wisdom/records/<commit>`, never on a branch), so the link outlives the sessions it points to. Any other commit is worked out when asked. In a repository with `wisdom-team.yaml`, records and sessions can travel to your team: see [Team mode](team.md).
 

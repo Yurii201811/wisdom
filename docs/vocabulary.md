@@ -98,6 +98,7 @@ same commit at the same version gives the same text. It is implemented in
 | `outside this project, not recorded here` | The file is in the repository but not in the folder Wisdom records. |
 | `not recorded: excluded from recording` | The path is excluded (`node_modules`, `.wisdomignore`, …). |
 | `lined up by file, not by line` | The steps explain the file, but git's diff lines this hunk up differently (repeated lines), so all of the file's steps are listed. |
+| `only put content back or changed line endings, not credited: …` | These steps restored content the file had before (`git stash pop`) or only changed its line endings. The lines stay credited to the steps that wrote them. |
 | `sessions` | Each session with a step in the commit, and its positions. Open them with `capture` and `open`. |
 | `record kept when the commit was made, <time>` | Read from the record Wisdom kept in `refs/wisdom/records/<commit>`. `worked out now from the recordings`: no record was kept, so it was worked out on request. |
 | `(changed since the commit)` | A kept step whose session no longer has that exact change (its hashes differ). |

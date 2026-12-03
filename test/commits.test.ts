@@ -169,6 +169,70 @@ test('HEAD read from git\'s files agrees with git, loose, packed, detached, and 
   } finally { fs.rmSync(project, { recursive: true, force: true }); }
 });
 
+/** A first session edits a.ts with its edit tool; a second one runs `then`, a list of commands, and commits. */
+async function restoring(autocrlf: string, start: string, edited: string, then: ((p: ReturnType<typeof repo>) => void)[], byEdit = false) {
+  const p = repo(autocrlf);
+  p.write('a.ts', start); p.git('add', '-A'); p.git('commit', '-q', '-m', 'start');
+  // A commit's time is whole seconds: work recorded in the same second counts as before it.
+  await new Promise(resolve => setTimeout(resolve, 1100));
+  const daemon = await startDaemon(p.data, 0);
+  try {
+    const step = async (id: string, toolCallId: string, toolName: string, act: () => void) => {
+      await observeSession(daemon.connection, id, obs('tool_started', { toolCallId, toolName, data: { input: toolName === 'edit' ? { path: 'a.ts' } : { command: 'run' } } }));
+      act();
+      await observeSession(daemon.connection, id, obs('tool_finished', { toolCallId, toolName, isError: false, data: { content: 'ok' } }));
+    };
+    const { captureId: first } = await openSession(daemon.connection, { harness: 'pi', sessionId: 'author-session', workspaceRoot: p.project, source: null });
+    await observeSession(daemon.connection, first, obs('input', { data: { text: 'Write it.' } }));
+    await step(first, 'e1', 'edit', () => p.write('a.ts', edited));
+    await observeSession(daemon.connection, first, obs('session_ended', { data: { reason: 'quit' } }));
+    const { captureId: second } = await openSession(daemon.connection, { harness: 'pi', sessionId: 'second-session', workspaceRoot: p.project, source: null });
+    await observeSession(daemon.connection, second, obs('input', { data: { text: 'Check it on a clean tree.' } }));
+    for (const [k, act] of then.entries()) await step(second, `b${k}`, byEdit ? 'edit' : 'bash', () => act(p));
+    p.git('add', '-A'); p.git('commit', '-q', '-m', 'work');
+    return (await call(daemon.connection, '/ledger', { glance: true, commit: 'HEAD' })).text as string;
+  } finally { await daemon.close(); fs.rmSync(p.project, { recursive: true, force: true }); }
+}
+const stash = (p: ReturnType<typeof repo>) => { p.git('stash', 'push', '-q', '--', 'a.ts'); };
+const pop = (p: ReturnType<typeof repo>) => { p.git('stash', 'pop', '-q'); };
+const PIECE = /^ {4}@@ -2,1 \+2,1 @@ {2}t1\/c1 in session author-s$/m;
+
+test('a stash and pop that rewrite line endings leave the credit with the edit (issue 29)', { skip: !hasGit }, async () => {
+  // One call: only the endings differ after it. The call stays in the record, labelled.
+  const one = await restoring('true', 'one\ntwo\n', 'one\nTWO\n', [p => { stash(p); pop(p); }]);
+  assert.match(one, PIECE);
+  assert.match(one, /only put content back or changed line endings, not credited: t1\/c1 in session second-s$/m);
+  assert.equal(one.match(/^ {4}@@/gm)?.length, 1, one);
+  // Two calls, with the endings changed as well.
+  assert.match(await restoring('true', 'one\ntwo\n', 'one\nTWO\n', [stash, pop]), PIECE);
+});
+
+test('a stash popped in a later call leaves the credit with the edit, also when done twice (issue 29)', { skip: !hasGit }, async () => {
+  const text = await restoring('false', 'one\ntwo\n', 'one\nTWO\n', [stash, pop]);
+  assert.match(text, PIECE);
+  assert.match(text, /not credited: t1\/c1, t1\/c2 in session second-s$/m);
+  assert.match(await restoring('false', 'one\ntwo\n', 'one\nTWO\n', [stash, pop, stash, pop]), PIECE);
+});
+
+test('an edit tool that writes the lines again gets the credit (issue 29)', { skip: !hasGit }, async () => {
+  const text = await restoring('false', 'one\ntwo\n', 'one\nTWO\n', [p => p.write('a.ts', 'one\ntwo\n'), p => p.write('a.ts', 'one\nTWO\n')], true);
+  assert.match(text, /^ {4}@@ -2,1 \+2,1 @@ {2}t1\/c2 in session second-s$/m);
+  assert.doesNotMatch(text, /author-s/);
+});
+
+test('work that was committed and reverted is not credited again', { skip: !hasGit }, async () => {
+  const text = await restoring('false', 'one\ntwo\n', 'one\nTWO\n', [
+    p => { p.git('commit', '-q', '-am', 'first'); }, p => { p.git('revert', '--no-edit', 'HEAD'); }, p => p.write('a.ts', 'one\nTWO\n')]);
+  assert.match(text, /^ {4}@@ -2,1 \+2,1 @@ {2}t1\/c3 in session second-s$/m);
+  assert.doesNotMatch(text, /author-s/);
+});
+
+test('a commit that changes line endings names the step that changed them', { skip: !hasGit }, async () => {
+  const text = await restoring('false', 'one\ntwo\n', 'one\r\ntwo\r\n', [() => {}]);
+  assert.match(text, /^ {4}@@ -1,2 \+1,2 @@ {2}t1\/c1 in session author-s$/m);
+  assert.doesNotMatch(text, /not credited/);
+});
+
 const change = (n: number, before: string | null, after: string | null, attribution: LedgerRecord['attribution'], second = n): LedgerRecord =>
   ({ schemaVersion: 1, id: `r${n}`, captureId: 'c', seq: n, observedAt: new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString(),
     type: 'file_change', summary: '', beforeHash: before, afterHash: after, attribution });

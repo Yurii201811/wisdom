@@ -525,6 +525,7 @@ export function renderRecord(record: CommitRecord, version: number | undefined, 
       body.push(`${INDENT}${piece.header}  ${[made || 'not recorded', made && piece.unexplained ? `${plural(piece.unexplained, 'line')} not recorded` : '',
         piece.byFile ? 'lined up by file, not by line' : ''].filter(Boolean).join(' · ')}`);
     }
+    if (file.restored?.length) body.push(`${INDENT}only put content back or changed line endings, not credited: ${describe(file.restored)}`);
   }
   const pieces = full + partly + none;
   const changed = states.filter(s => s === 'changed').length, missing = states.filter(s => s === 'missing').length;
