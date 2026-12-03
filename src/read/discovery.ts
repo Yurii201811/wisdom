@@ -6,8 +6,8 @@ import { EvidenceReader, evidenceVersion } from '../storage/evidence.js';
 import { betterResult, conversation, type Change, type Subagent, type TurnItem } from './conversation.js';
 import { adapter } from '../harnesses/index.js';
 import { agentWork, explainsAll, projectOf, readCommit, toRecord, windowStart, windowTurns, workFor, type CommitInfo, type CommitRecord, type RecordStep, type Target } from '../team/commits.js';
-import { gitText, patchId, readFile, readPolicy, recordIds, recordRef, recordsWithIds, recordText } from '../team/gitrefs.js';
-import { addedTo, followLinks, linkWords, readLink, type CommitLink } from '../team/links.js';
+import { gitText, patchId, readFile, readPolicy, recordRef, recordText } from '../team/gitrefs.js';
+import { addedTo, carriedRecords, followLinks, linkWords, readLink, type CommitLink } from '../team/links.js';
 import { plainGuide, problemSummary, writtenBy } from '../team/plain.js';
 import { wisdomVersion } from '../setup/doctor.js';
 
@@ -440,8 +440,7 @@ function commitGlance(captures: SessionStore, version: number, ref: string, from
   const earlier = kept && linked ? addedTo(kept, linked) : linked ?? [];
   // Work brought in from other commits (a squash merge, a cherry-pick): the records its message
   // names through their Wisdom-Record lines, besides its own, when no link leads to a record.
-  const carried = linked?.some(item => item.record) ? [] : recordsWithIds(project, recordIds(project, commit.sha).filter(id => id !== kept?.recordId))
-    .filter(found => found.commit !== commit.sha && !linked?.some(item => item.commit === found.commit));
+  const carried = linked?.some(item => item.record) ? [] : carriedRecords(project, commit.sha, kept);
   let recorder: string | undefined;
   try { recorder = JSON.parse(fs.readFileSync(path.join(captures.dataDir, 'recorder.json'), 'utf8')).id; } catch { recorder = undefined; }
   const reader = { recorder, madeHere: committedHere(project, commit.sha) };
@@ -467,7 +466,7 @@ function commitGlance(captures: SessionStore, version: number, ref: string, from
   }
   if (carried.length) {
     lines.push('', `its message carries ${plural(carried.length, 'recorded commit')} through their Wisdom-Record lines (a squash merge, say); their records follow`);
-    for (const found of carried) lines.push('', `── carried: ${found.commit.slice(0, 12)}`, ...renderRecord(JSON.parse(found.text), undefined, stores, harnessOf, false, reader));
+    for (const found of carried) lines.push('', `── carried: ${found.commit.sha.slice(0, 12)}`, ...renderRecord(found, undefined, stores, harnessOf, false, reader));
   }
   return respond(lines, from, next);
 }

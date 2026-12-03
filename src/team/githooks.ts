@@ -358,8 +358,11 @@ export function runGitHook(name: string, args: string[], dataDir: string, log: (
     if (name === 'prepare-commit-msg') {
       const [file, source] = args;
       if (!file || source === 'merge') return;
-      // An amend keeps its line: the record follows the commit through the rewrite.
-      if (source === 'commit' && /^Wisdom-Record:/m.test(fs.readFileSync(file, 'utf8'))) return;
+      // A rewrite keeps the line (or lines, a squash's) it has: an amend, and each commit a rebase
+      // replays, which git marks by its rebase folder beside the message. A cherry-pick makes
+      // another commit, so it gets a line of its own.
+      const rebasing = ['rebase-merge', 'rebase-apply'].some(dir => fs.existsSync(path.join(path.dirname(file), dir)));
+      if ((source === 'commit' || rebasing) && /^Wisdom-Record:/m.test(fs.readFileSync(file, 'utf8'))) return;
       git(project, ['interpret-trailers', '--in-place', '--if-exists', 'addIfDifferent', '--trailer', `Wisdom-Record: r-${randomBytes(6).toString('hex')}`, file]);
     } else if (name === 'post-commit') {
       startJob(dataDir, gitText(project, ['rev-parse', 'HEAD']), 1, settingsNow(project, dataDir));

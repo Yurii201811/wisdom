@@ -9,7 +9,7 @@ import { plainWritten } from './writer.js';
 import { problemSummary } from './plain.js';
 import { catFiles, commitFiles, deleteRef, FETCHED_LINKS, FETCHED_RECORDS, FINAL_RECORDS, git, gitError, gitIdentity, gitText, isAncestor, listRefs, oldPolicyNote, readFile, readPolicy, recordIds, recordRef, recorderId, recordRefs, recordsWithIds, recordText, teamCommit,
   refExists, refSafe, remoteRef, resolve, sessionRef, setRef, setRefs, trusted, type Policy } from './gitrefs.js';
-import { addedTo, followLinks, linkWords, loadLinks, readLink } from './links.js';
+import { addedTo, carriedRecords, followLinks, linkWords, loadLinks, readLink } from './links.js';
 import { writeJson } from '../storage/ledger.js';
 import { redactSecrets, scanSecrets } from '../share/secrets.js';
 import type { SessionStore } from '../storage/store.js';
@@ -598,7 +598,8 @@ export function prCheck(cwd: string, range: string, remoteName?: string): { ok: 
     const ownId = own?.recordId;
     return recordIds(cwd, sha).filter(id => id !== ownId);
   }))];
-  if (carried.length && recordsWithIds(cwd, carried).length < carried.length) fetchAllRecords(cwd, remote, policy, refs);
+  const namedHere = new Set(recordsWithIds(cwd, carried).map(found => (JSON.parse(found.text) as CommitRecord).recordId));
+  if (carried.some(id => !namedHere.has(id))) fetchAllRecords(cwd, remote, policy, refs);
   const lines: string[] = [];
   const checked: CheckedCommit[] = [];
   let failed = 0;
@@ -626,8 +627,7 @@ export function prCheck(cwd: string, range: string, remoteName?: string): { ok: 
       texts.push(...kept.map(found => JSON.stringify(found.record)));
     }
     if (!linked?.some(found => found.record)) {
-      const ownId = ownRecord?.recordId;
-      const carried = recordsWithIds(cwd, recordIds(cwd, sha).filter(id => id !== ownId)).filter(found => found.commit !== sha && !linked?.some(item => item.commit === found.commit)).map(found => found.text);
+      const carried = carriedRecords(cwd, sha, ownRecord).map(record => JSON.stringify(record));
       if (carried.length) lines.push(`    carries ${carried.length} recorded commit${carried.length === 1 ? '' : 's'} through their Wisdom-Record lines`);
       texts = [...texts, ...carried];
     }
