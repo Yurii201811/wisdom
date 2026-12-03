@@ -51,8 +51,9 @@ as it would in any Claude Code session.
    two filters. First, without a model, the record shortlists the sessions whose recorded
    steps made the commit, and a **window** for each: its turns since your previous commit
    on this branch (the newest earlier commit this machine kept a record of, so never a
-   pulled one), up to this commit. Then a cheap model, by default Claude Haiku 5.5 through
-   your own Claude Code login, reads those windows with Wisdom's read-only ledger tool (its
+   pulled one), up to this commit. Then, unless you turned model guides on, Wisdom writes a
+   plain guide from the record. With `wisdom guide on`, a cheap model (Claude Haiku 5.5 through
+   your own Claude Code login, unless the team names another) reads those windows with Wisdom's read-only ledger tool (its
    only tool) and writes the guide. It may read the whole window, because the reason for a
    change often sits in an earlier turn than the edit. Besides one paragraph per piece, the
    guide has a short section, "Beyond the edits", for what the edits alone do not show: where
@@ -112,12 +113,13 @@ as it would in any Claude Code session.
    pull request from a fork gets a read-only token, so there the check run is refused, and the
    job's own summary page shows the same.
 
-A model writes guides by default. `wisdom guide off` stops calling a model for your own
-commits: Wisdom writes a plain guide from the record instead, naming the step that made
-each piece and quoting what was asked in that turn. It costs nothing and comes out the same
-every time, but says nothing about why beyond those requests. Its writer is shown as
-`Wisdom, no model (wisdom guide off)`, and the CI check accepts it. `wisdom guide on` turns
-the model back on.
+By default Wisdom writes a plain guide from the record, with no model: it names the step that
+made each piece and quotes what was asked in that turn. It costs nothing, comes out the same
+every time, and a push never waits for a model, but it says nothing about why beyond those
+requests. Its writer is shown as `Wisdom, no model`, and the CI check passes it with a warning.
+`wisdom guide on` has a model write the guides of your own commits; a push then waits for those
+still being written. For a model's guide on one commit only, run `wisdom guide <commit>` before
+you push it: a plain guide is [final once pushed](#a-pushed-guide-is-final) too.
 
 ## Commands
 
@@ -127,7 +129,7 @@ the model back on.
 | `wisdom init`, `wisdom connect` | In a team-mode repository, also install the git hooks, and name any team command not trusted here yet. |
 | `wisdom team trust` | Shows the commands `wisdom-team.yaml` runs on this machine (`check`, `guides.command`) and, on a yes, lets them run. See [Trusting the team's commands](#trusting-the-teams-commands). |
 | `wisdom team hooks on\|off` | Installs or removes the four git hooks. |
-| `wisdom guide on\|off` | Team mode: who writes your guides, a model reading the sessions (on, the default) or Wisdom from the record with no model (off). Local mode: whether a model writes one after each commit (off by default; on installs only `post-commit`). Each commit's job goes by the switch, and by the policy's `guides` writer, as they were at that commit. |
+| `wisdom guide on\|off` | Team mode: who writes your guides, a model reading the sessions (on) or Wisdom from the record with no model (off, the default). Local mode: whether a model writes one after each commit (off by default; on installs only `post-commit`). Each commit's job goes by the switch, and by the policy's `guides` writer, as they were at that commit. |
 | `wisdom guide <commit>` | A model writes that commit's guide now, in either mode, from its record's window. In team mode it goes with your next push; in local mode it stays on this machine. A guide that passed its check is [final once pushed](#a-pushed-guide-is-final). |
 | `wisdom glance --commit <commit>` | A commit's pieces, the steps that made them, and its guide. |
 | `wisdom check --range A..B` | For CI: needs no data folder. Exit code 1 when a commit needs attention. In GitHub Actions, also a check run on the pull request, and the job's summary. |
@@ -226,8 +228,8 @@ guides:
 this file only. What it leaves out is Wisdom's default, never a person's own value: the
 `guides.model`, `turns`, `timeoutSeconds` and `extra` in someone's [`wisdom.yaml`](usage.md#settings)
 are ignored, and `wisdom doctor` says so. Teammates read each other's guides, so one person
-cannot make theirs shorter or steer them. Each person still decides with `wisdom guide off`
-whether a model writes their own guides.
+cannot make theirs shorter or steer them. Each person still decides with `wisdom guide on|off`
+whether a model writes their own guides (off by default).
 
 A repository that still has only `wisdom-team.json` (Wisdom 0.6.0-beta.0) is in local mode,
 since that file is no longer read. `wisdom doctor`, `wisdom init`, team commands and `git push`
@@ -259,8 +261,8 @@ The writer starts from the record, the request of each turn involved and each ci
 small commits made often keep guides cheap. In the first live tests (2026-11-13) a guide took
 15,000 to 70,000 tokens and cost $0.0013 to $0.0081 at Claude Haiku 5.5's API price ($0.10
 in, $0.50 out per million tokens); a long window costs more. On a subscription, it comes
-from your plan. Each job's line in `.wisdom/jobs.log` shows its cost. `wisdom guide off`
-costs nothing.
+from your plan. Each job's line in `.wisdom/jobs.log` shows its cost. Off, the
+default, costs nothing.
 
 The writer's run is no one's session. Its hooks ignore it (`WISDOM_GUIDE_WRITER`), it runs
 Claude Code with `--no-session-persistence` so no session file is kept, and the daemon never
@@ -502,8 +504,8 @@ came from, the patch-id step compares it with every record, so then every record
 - Tested against GitHub (a private repository): push, fetch, deletion, the CI check, and
   squash, rebase and merge-commit merges. Not yet against GitLab.
 - The default writer needs Claude Code installed and logged in. Without it, and with no
-  `guides.command`, commits with agent work get no guide and say why; `wisdom guide off`
-  gives them Wisdom's plain guide instead.
+  `guides.command`, commits with agent work made while `wisdom guide on` is set get no guide and
+  say why; `wisdom guide off` gives them Wisdom's plain guide instead.
 - `git push --mirror` sends every ref, `refs/wisdom/*` included, in either mode. A normal
   push does not.
 - A `pre-push` hook installed by 0.6.0-beta.2 or earlier is not given git's list of what is pushed,

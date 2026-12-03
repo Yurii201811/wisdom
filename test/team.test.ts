@@ -81,6 +81,7 @@ test('team mode: every commit gets its link line, a model writes the guide after
   const base = alice.git('rev-parse', 'HEAD');
 
   const daemon = await startDaemon(alice.data, 0);
+  setGuides(alice.data, true);
   let bobDaemon: Awaited<ReturnType<typeof startDaemon>> | undefined;
   try {
     installHooks(alice.dir, alice.data);
@@ -157,7 +158,7 @@ test('team mode: every commit gets its link line, a model writes the guide after
     alice.git('commit', '-q', '-am', 'one');
     const off = alice.git('rev-parse', 'HEAD');
     const offRecord = await until('the plain guide', () => record(alice.dir, off)?.guide ? record(alice.dir, off) : undefined);
-    assert.equal(offRecord.guide.writer, 'Wisdom, no model (wisdom guide off)');
+    assert.equal(offRecord.guide.writer, 'Wisdom, no model');
     assert.deepEqual(offRecord.guide.problems, []);
     assert.match(offRecord.guide.text, /^ {2}Made by \[t2\/c1 alice-se\] \(pi\)\. Asked in t2: "Make one say ONE\."\.$/m);
     assert.equal(offRecord.window.since.commit, sha);
@@ -349,6 +350,7 @@ test('a commit whose job died gets its record and guide from wisdom guide <commi
   const { file: policyFile } = writePolicy(alice.dir);
   fs.writeFileSync(policyFile, stringify({ ...parse(fs.readFileSync(policyFile, 'utf8')), guides: { command: fakeWriter(root), model: 'claude-haiku-5-5' } }, null, 2));
   // This policy names its model too, so the guide's label names it: '<model> via <command>'.
+  setGuides(alice.data, true);
   alice.git('add', '-A'); alice.git('commit', '-q', '-m', 'start'); alice.git('push', '-q', 'origin', 'main');
   const daemon = await startDaemon(alice.data, 0);
   try {
@@ -636,7 +638,7 @@ test('a commit\'s job goes by the guide switch and writer as they were at the co
     alice.git('update-ref', '-d', recordRef(sha));
     setGuides(alice.data, true);
     runGitHook('record', [sha], alice.data, () => {});
-    assert.equal(record(alice.dir, sha).guide.writer, 'Wisdom, no model (wisdom guide off)');
+    assert.equal(record(alice.dir, sha).guide.writer, 'Wisdom, no model');
   } finally { await daemon.close(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); }
 });
 

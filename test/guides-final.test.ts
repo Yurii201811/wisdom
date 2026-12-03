@@ -12,6 +12,7 @@ import { commitFiles, FETCHED_RECORDS, policyCommands, readFile, readPolicy, rec
 import { guideCommit, installHooks } from '../src/team/githooks.js';
 import { setGuides } from '../src/team/guides.js';
 import { setSync } from '../src/team/relink.js';
+import { plainWritten } from '../src/team/writer.js';
 import { prCheck } from '../src/team/team.js';
 import { observeSession, openSession } from './session.js';
 
@@ -34,12 +35,12 @@ function person(root: string, name: string, origin: string, clone: boolean) {
 
 /** A team repository with one agent commit. The stand-in writer does what `mode` says: a numbered
  * guide ("ok"), one with a false citation ("bad"), one with a secret, a slow one, or none ("fail"). */
-async function team(run: (t: Awaited<ReturnType<typeof setup>>) => Promise<void>, mode = 'ok') {
-  const t = await setup(mode);
+async function team(run: (t: Awaited<ReturnType<typeof setup>>) => Promise<void>, mode = 'ok', model = true) {
+  const t = await setup(mode, model);
   try { await run(t); } finally { await t.close(); fs.rmSync(t.root, { recursive: true, force: true, maxRetries: 5 }); }
 }
 
-async function setup(first: string) {
+async function setup(first: string, model: boolean) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'wisdom-final-')));
   const origin = path.join(root, 'origin.git');
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin], { windowsHide: true });
@@ -72,6 +73,7 @@ process.stdin.on('end', async () => {
   const repoId = readPolicy(alice.dir)!.repoId;
   const daemon = await startDaemon(alice.data, 0);
   installHooks(alice.dir, alice.data);
+  if (model) setGuides(alice.data, true);
   trustCommands(alice.data, policyCommands(readPolicy(alice.dir)));
   const { captureId: id } = await openSession(daemon.connection, { harness: 'pi', sessionId: 'alice-session-1', workspaceRoot: alice.dir, source: null });
   const send = (o: unknown) => observeSession(daemon.connection, id, o);
@@ -152,15 +154,23 @@ test('a failing new guide never takes the place of one that passed', { skip: !ha
   assert.equal(t.summary(t.local(sha)), '1');
 }));
 
-test('a plain guide passes CI with a warning, and is final once pushed too', { skip: !hasGit }, () => team(async t => {
-  setGuides(t.alice.data, false);
+test('by default no model runs: a plain guide, which passes CI with a warning and is final once pushed', { skip: !hasGit }, () => team(async t => {
   const sha = await t.commit();
+  assert.equal(t.local(sha).guide.writer, 'Wisdom, no model');
+  assert.equal(fs.readFileSync(path.join(t.root, 'count'), 'utf8'), '0', 'the writer never ran');
+  // Guides stored before 0.6.2 carry the older label.
+  assert(plainWritten({ writer: 'Wisdom, no model (wisdom guide off)' }) && !plainWritten({ writer: 'claude-haiku-5-5 via Claude Code' }));
   t.push();
   const check = prCheck(t.alice.dir, `${sha}~1..${sha}`);
   assert.equal(check.ok, true, check.text);
   assert.match(check.text, /^warning: 1 guide built from the record with no model/m);
   assert.throws(() => guideCommit(t.alice.data, sha), /so it is final/);
-}));
+  // Asked for before the push, a model's guide takes the plain one's place.
+  const next = await t.commit();
+  guideCommit(t.alice.data, next);
+  t.push();
+  assert.equal(t.summary(t.remote(next)), '1');
+}, 'ok', false));
 
 test('a passing guide on the remote wins over one written here, and the push says so', { skip: !hasGit }, () => team(async t => {
   const sha = await t.commit();

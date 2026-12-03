@@ -103,12 +103,12 @@ export function fillFromPlain(text: string, record: CommitRecord, stores: (id: s
 
 // ---------- the person's own switch ----------
 
-/** Whether a model writes this person's guides after each commit (`guides.on` in wisdom.yaml). In
- * team mode it is on unless they turned it off (off: Wisdom writes a plain guide from the record,
- * plain.ts). In local mode (`team` false) it is off unless they turned it on with `wisdom guide on`,
- * which also installs the one post-commit hook that starts the writer. */
-export function guidesOn(dataDir: string, team = true): boolean {
-  return settingsOrDefaults(path.dirname(path.resolve(dataDir))).guides?.on ?? team;
+/** Whether a model writes this person's guides after each commit (`guides.on` in wisdom.yaml): only
+ * once they turned it on with `wisdom guide on` (policy 6.4). Off, team mode keeps a plain guide
+ * from the record (plain.ts), so a push never waits for a model. In local mode, turning it on also
+ * installs the one post-commit hook that starts the writer. */
+export function guidesOn(dataDir: string): boolean {
+  return settingsOrDefaults(path.dirname(path.resolve(dataDir))).guides?.on ?? false;
 }
 
 /** The switch goes in wisdom.yaml (`guides.on`), keeping the rest of the file. */

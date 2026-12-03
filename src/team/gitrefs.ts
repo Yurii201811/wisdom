@@ -233,7 +233,7 @@ export interface Policy {
    * finds the model in WISDOM_GUIDE_MODEL. `turns`, `timeoutSeconds` and `extra` are as in
    * wisdom.yaml. In team mode these come from this file only: a person's own wisdom.yaml guide
    * settings are ignored, so every teammate's guides are written the same way. A person still
-   * turns the model off for their own commits with `wisdom guide off`. */
+   * decides whether a model writes theirs (`wisdom guide on`; off by default). */
   guides?: { model?: string; command?: string; turns?: number; timeoutSeconds?: number; extra?: string };
 }
 

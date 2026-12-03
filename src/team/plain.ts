@@ -3,7 +3,7 @@ import type { CommitRecord } from './commits.js';
 import type { SessionStore } from '../storage/store.js';
 
 /** A commit's items and the plain guide: what a commit's record says, in sentences, with no
- * model. The plain guide is written by the team-mode job when a person turns the model off,
+ * model. The plain guide is written by the team-mode job unless a person turned the model on,
  * and in local mode it is built each time a commit is read (wisdom glance --commit), never
  * stored. Both read only the record and the request of each turn it cites, so the same record
  * gives the same text. */
