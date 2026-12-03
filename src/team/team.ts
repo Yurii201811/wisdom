@@ -4,12 +4,12 @@ import path from 'node:path';
 import { execSync } from 'node:child_process';
 import { draftFrom, writeShare, type Exported } from '../share/share.js';
 import { view } from '../read/views.js';
-import { agentWork, projectOf, type CommitRecord, type RecordGuide } from './commits.js';
+import { agentWork, explainsAll, projectOf, type CommitRecord, type RecordGuide } from './commits.js';
 import { plainWritten } from './writer.js';
 import { problemSummary } from './plain.js';
-import { commitFiles, deleteRef, FETCHED_LINKS, FETCHED_RECORDS, FINAL_RECORDS, git, gitError, gitIdentity, gitText, isAncestor, listRefs, oldPolicyNote, readFile, readPolicy, recordIds, recordRef, recorderId, recordRefs, recordsWithIds, recordText, teamCommit,
+import { catFiles, commitFiles, deleteRef, FETCHED_LINKS, FETCHED_RECORDS, FINAL_RECORDS, git, gitError, gitIdentity, gitText, isAncestor, listRefs, oldPolicyNote, readFile, readPolicy, recordIds, recordRef, recorderId, recordRefs, recordsWithIds, recordText, teamCommit,
   refExists, refSafe, remoteRef, resolve, sessionRef, setRef, setRefs, trusted, type Policy } from './gitrefs.js';
-import { followLinks, linkWords, ownLink, readLink } from './links.js';
+import { addedTo, followLinks, linkWords, loadLinks, readLink } from './links.js';
 import { writeJson } from '../storage/ledger.js';
 import { redactSecrets, scanSecrets } from '../share/secrets.js';
 import type { SessionStore } from '../storage/store.js';
@@ -148,8 +148,8 @@ export function fetchOnly(project: string, remote: string, refs: Map<string, str
   return wanted.length;
 }
 
-/** The records and links of these commits; then, for each with no record but a link, those of
- * the commits it came from, as deep as followLinks goes, one fetch per step. `depth` 0 fetches
+/** The records and links of these commits; then, for each with a link and no record that explains
+ * all of it, those of the commits it came from, as deep as followLinks goes, one fetch per step. `depth` 0 fetches
  * only the commits' own. Returns every commit asked about. */
 export function fetchRecordsOf(project: string, remote: string, policy: Policy, refs: Map<string, string>, commits: Iterable<string>, depth = 20): Set<string> {
   const base = `refs/wisdom/${policy.repoId}/`;
@@ -162,7 +162,10 @@ export function fetchRecordsOf(project: string, remote: string, policy: Policy, 
     // Read a link only where there is one: a branch can reach many thousands of commits.
     const records = recordRefs(project);
     const linked = new Set([...listRefs(project, 'refs/wisdom/links/').keys(), ...listRefs(project, FETCHED_LINKS).keys()].map(ref => ref.slice(ref.lastIndexOf('/') + 1)));
-    todo = [...new Set(todo.filter(commit => !records.has(commit) && linked.has(commit)).flatMap(commit => readLink(project, commit)?.from ?? []))].filter(commit => !seen.has(commit));
+    const both = todo.filter(commit => records.has(commit) && linked.has(commit));
+    const bytes = catFiles(project, both.map(commit => `${records.get(commit)}:record.json`));
+    const explained = new Set(both.filter((_, k) => { try { return explainsAll(JSON.parse(bytes[k]!.toString('utf8')) as CommitRecord); } catch { return false; } }));
+    todo = [...new Set(todo.filter(commit => linked.has(commit) && !explained.has(commit)).flatMap(commit => readLink(project, commit)?.from ?? []))].filter(commit => !seen.has(commit));
   }
   return seen;
 }
@@ -185,14 +188,16 @@ function unpushedLinks(project: string, policy: Policy, refs: Map<string, string
   });
 }
 
-/** Commits this clone's links lead to from `history`, however many links deep: a commit amended
- * or rebased before it was ever pushed is on no branch, so without this its record would never
- * reach the remote, and the link would point at nothing there. */
+/** Commits links lead to from `history`, however many links deep: a commit amended or rebased
+ * before it was ever pushed is on no branch, so without this its record would never reach the
+ * remote, and the link would point at nothing there. A teammate's links count too: a guide for a
+ * commit they rewrote still has to reach the remote. */
 function linkedCommits(project: string, history: Set<string>): Set<string> {
   const found = new Set<string>();
-  const todo = [...listRefs(project, 'refs/wisdom/links/')].map(([ref]) => ref.slice('refs/wisdom/links/'.length)).filter(commit => history.has(commit));
+  const links = loadLinks(project);
+  const todo = [...links.keys()].filter(commit => history.has(commit));
   for (let commit = todo.pop(); commit; commit = todo.pop()) {
-    for (const from of ownLink(project, commit)?.from ?? []) if (!found.has(from) && !history.has(from)) { found.add(from); todo.push(from); }
+    for (const from of links.get(commit)?.from ?? []) if (!found.has(from) && !history.has(from)) { found.add(from); todo.push(from); }
   }
   return found;
 }
@@ -348,6 +353,8 @@ export function push(captures: SessionStore, dataDir: string, remoteName?: strin
   const me = recorderId(dataDir);
   const refs = remoteRefs(project, remote, policy);
   const history = pushHistory(project, tips);
+  // The links a teammate sent for these commits, so the records behind a rewrite of theirs are found.
+  fetchOnly(project, remote, refs, [...history].map((commit): Spec => [`refs/wisdom/${policy.repoId}/links/${commit}`, `${FETCHED_LINKS}${commit}`]));
   const linked = linkedCommits(project, history);
   // Only what this push is about: the deletion list, and the remote's versions of these commits'
   // records, so a version redacted here goes on top of the remote's.
@@ -580,13 +587,15 @@ export function prCheck(cwd: string, range: string, remoteName?: string): { ok: 
   // Only what the range is about (policy 5.22): its commits' records and links, and the records
   // those links lead to. Never a session: the remote's list says whether each one is there.
   fetchRecordsOf(cwd, remote, policy, refs, commits);
-  // A commit with no link whose message names records not here (its Wisdom-Record lines, the
-  // backup) can find them only by reading every record: then every record comes, no session.
+  // A commit whose links lead to no record, and whose message names records not here (its
+  // Wisdom-Record lines, the backup), can find them only by reading every record: then every
+  // record comes, no session.
   const carried = [...new Set(commits.flatMap(sha => {
-    if (readLink(cwd, sha)) return [];
-    const own = recordText(cwd, sha);
-    let ownId: string | undefined;
-    try { ownId = own ? (JSON.parse(own) as CommitRecord).recordId : undefined; } catch { ownId = undefined; }
+    const text = recordText(cwd, sha);
+    let own: CommitRecord | undefined;
+    try { own = text ? JSON.parse(text) as CommitRecord : undefined; } catch { own = undefined; }
+    if (readLink(cwd, sha) && ((own && explainsAll(own)) || followLinks(cwd, sha)?.some(found => found.record))) return [];
+    const ownId = own?.recordId;
     return recordIds(cwd, sha).filter(id => id !== ownId);
   }))];
   if (carried.length && recordsWithIds(cwd, carried).length < carried.length) fetchAllRecords(cwd, remote, policy, refs);
@@ -600,19 +609,25 @@ export function prCheck(cwd: string, range: string, remoteName?: string): { ok: 
     lines.push(`${sha.slice(0, 12)}  ${subject}`);
     // A commit rewritten where its record was not kept (a squash merge on the server) has no
     // record under its own hash. Its links lead to the records that stand for it; failing a
-    // link, the records its message names through their Wisdom-Record lines (the backup).
+    // link, the records its message names through their Wisdom-Record lines (the backup). A
+    // record of its own that does not explain the whole commit (a teammate's rewrite) is checked
+    // together with those its links add.
     const own = recordText(cwd, sha);
-    const linked = own ? undefined : followLinks(cwd, sha);
+    const ownRecord = own ? JSON.parse(own) as CommitRecord : undefined;
+    const linked = ownRecord && explainsAll(ownRecord) ? undefined : followLinks(cwd, sha);
     let texts: string[] = own ? [own] : [];
-    if (linked?.length) {
-      const kept = linked.filter(found => found.record);
-      lines.push(`    no record of its own; ${linkWords(linked[0].via[0])}: ${kept.length} recorded commit${kept.length === 1 ? ' stands' : 's stand'} for it`);
-      const absent = linked.filter(found => !found.record).map(found => found.commit.slice(0, 12));
+    const earlier = ownRecord && linked ? addedTo(ownRecord, linked) : linked ?? [];
+    if (earlier.length) {
+      const kept = earlier.filter(found => found.record);
+      lines.push(ownRecord ? `    its own record does not explain all of it; ${linkWords(earlier[0].via[0])}: ${kept.length} recorded commit${kept.length === 1 ? '' : 's'} from before checked too`
+        : `    no record of its own; ${linkWords(earlier[0].via[0])}: ${kept.length} recorded commit${kept.length === 1 ? ' stands' : 's stand'} for it`);
+      const absent = earlier.filter(found => !found.record).map(found => found.commit.slice(0, 12));
       if (absent.length) lines.push(`    no record here of ${absent.join(', ')}, which it came from: not pushed, or made without Wisdom`);
-      texts = kept.map(found => JSON.stringify(found.record));
-    } else {
-      const ownId = own ? (JSON.parse(own) as CommitRecord).recordId : undefined;
-      const carried = recordsWithIds(cwd, recordIds(cwd, sha).filter(id => id !== ownId)).filter(found => found.commit !== sha).map(found => found.text);
+      texts.push(...kept.map(found => JSON.stringify(found.record)));
+    }
+    if (!linked?.some(found => found.record)) {
+      const ownId = ownRecord?.recordId;
+      const carried = recordsWithIds(cwd, recordIds(cwd, sha).filter(id => id !== ownId)).filter(found => found.commit !== sha && !linked?.some(item => item.commit === found.commit)).map(found => found.text);
       if (carried.length) lines.push(`    carries ${carried.length} recorded commit${carried.length === 1 ? '' : 's'} through their Wisdom-Record lines`);
       texts = [...texts, ...carried];
     }
@@ -623,9 +638,11 @@ export function prCheck(cwd: string, range: string, remoteName?: string): { ok: 
       const record = JSON.parse(text) as CommitRecord;
       const agent = agentWork(record);
       const missing = record.sessions.filter(s => s.recorder && !refs.has(remoteRef(policy.repoId, sessionRef(sessionKey(s.recorder, s.id))))).map(s => s.id);
+      // The guide to write is the older commit's: the commit checked may have no agent work of its own.
+      const of = record.commit.sha === sha ? '' : `, in ${record.commit.sha.slice(0, 12)}, which it came from`;
       const found = [
-        ...(agent && !record.guide && policy.requireGuides !== false ? [`agent work without a guide${record.guideMissing ? ` (${record.guideMissing})` : ''}`] : []),
-        ...(agent && record.guide?.problems.length ? [`the guide did not pass its check: ${problemSummary(record.guide.problems)}`] : []),
+        ...(agent && !record.guide && policy.requireGuides !== false ? [`agent work without a guide${record.guideMissing ? ` (${record.guideMissing})` : ''}${of}`] : []),
+        ...(agent && record.guide?.problems.length ? [`the guide did not pass its check: ${problemSummary(record.guide.problems)}${of}`] : []),
         ...missing.map(id => `session ${id.slice(0, 8)} is not on ${remote}`),
       ];
       problems += found.length;

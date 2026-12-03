@@ -5,9 +5,9 @@ import { ledgerSchema, type LedgerRecord, type LedgerRequest, type Manifest } fr
 import { EvidenceReader, evidenceVersion } from '../storage/evidence.js';
 import { betterResult, conversation, type Change, type Subagent, type TurnItem } from './conversation.js';
 import { adapter } from '../harnesses/index.js';
-import { agentWork, projectOf, readCommit, toRecord, windowStart, windowTurns, workFor, type CommitInfo, type CommitRecord, type RecordStep, type Target } from '../team/commits.js';
+import { agentWork, explainsAll, projectOf, readCommit, toRecord, windowStart, windowTurns, workFor, type CommitInfo, type CommitRecord, type RecordStep, type Target } from '../team/commits.js';
 import { gitText, patchId, readFile, readPolicy, recordIds, recordRef, recordsWithIds, recordText } from '../team/gitrefs.js';
-import { followLinks, linkWords, readLink, type CommitLink } from '../team/links.js';
+import { addedTo, followLinks, linkWords, readLink, type CommitLink } from '../team/links.js';
 import { plainGuide, problemSummary, writtenBy } from '../team/plain.js';
 import { wisdomVersion } from '../setup/doctor.js';
 
@@ -434,24 +434,29 @@ function commitGlance(captures: SessionStore, version: number, ref: string, from
   // A commit git or GitHub rewrote: its links lead to the records of the commits it came from
   // (links.ts). Read first; the message's Wisdom-Record lines are the backup.
   const link = readLink(project, commit.sha);
-  const linked = kept ? undefined : followLinks(project, commit.sha);
+  // Its own record ends the search only when it explains the whole commit: one built by a
+  // teammate who rewrote it does not know the sessions the work was done in.
+  const linked = kept && explainsAll(kept) ? undefined : followLinks(project, commit.sha);
+  const earlier = kept && linked ? addedTo(kept, linked) : linked ?? [];
   // Work brought in from other commits (a squash merge, a cherry-pick): the records its message
-  // names through their Wisdom-Record lines, besides its own, when no link leads anywhere.
-  const carried = linked?.length ? [] : recordsWithIds(project, recordIds(project, commit.sha).filter(id => id !== kept?.recordId))
-    .filter(found => found.commit !== commit.sha);
+  // names through their Wisdom-Record lines, besides its own, when no link leads to a record.
+  const carried = linked?.some(item => item.record) ? [] : recordsWithIds(project, recordIds(project, commit.sha).filter(id => id !== kept?.recordId))
+    .filter(found => found.commit !== commit.sha && !linked?.some(item => item.commit === found.commit));
   let recorder: string | undefined;
   try { recorder = JSON.parse(fs.readFileSync(path.join(captures.dataDir, 'recorder.json'), 'utf8')).id; } catch { recorder = undefined; }
   const reader = { recorder, madeHere: committedHere(project, commit.sha) };
   const lines = kept ? renderRecord(kept, version, stores, harnessOf, !readPolicy(project), reader)
     : linked?.length || carried.length ? [`commit ${commit.sha.slice(0, 12)} · ${commit.subject} · version ${version}`, 'no record of its own', `the commit's own diff: git show ${commit.sha.slice(0, 12)}`]
     : renderRecord(buildRecord(captures, version, project, commit, { made: 'now' }), version, undefined, harnessOf, false, reader);
-  // Its own record stands for it; a link still says where it came from, and how to read that.
+  // A link says where it came from; the records it leads to follow where its own leaves something
+  // unexplained, else how to read them.
   if (kept && link) lines.push('', `${linkWords(link)}, from ${link.from.map(sha => sha.slice(0, 12)).join(', ')}${changeNote(project, commit.sha, link)}`,
-    `the record${link.from.length === 1 ? '' : 's'} from before: ${link.from.map(sha => `wisdom glance --commit ${sha.slice(0, 12)}`).join(' · ')}`);
-  if (linked?.length) {
-    const found = linked.filter(item => item.record);
-    lines.push('', `${linkWords(link!)}: it came from ${plural(linked.length, 'commit')}${changeNote(project, commit.sha, link!)}; ${found.length === linked.length ? 'their records follow' : `${number(found.length)} of their records ${found.length === 1 ? 'is' : 'are'} here and follow${found.length === 1 ? 's' : ''}`}`);
-    for (const item of linked) {
+    earlier.length ? 'its own record does not explain all of it; the records from before follow, as the work was then'
+    : `the record${link.from.length === 1 ? '' : 's'} from before: ${link.from.map(sha => `wisdom glance --commit ${sha.slice(0, 12)}`).join(' · ')}`);
+  if (earlier.length) {
+    const found = earlier.filter(item => item.record);
+    if (!kept) lines.push('', `${linkWords(link!)}: it came from ${plural(earlier.length, 'commit')}${changeNote(project, commit.sha, link!)}; ${found.length === earlier.length ? 'their records follow' : `${number(found.length)} of their records ${found.length === 1 ? 'is' : 'are'} here and follow${found.length === 1 ? 's' : ''}`}`);
+    for (const item of earlier) {
       lines.push('', `── from: ${item.commit.slice(0, 12)}`);
       // A link of a link (amended, then squashed): each step says how.
       for (const step of item.via.slice(1)) lines.push(`through ${step.commit.slice(0, 12)}: ${linkWords(step)}`);

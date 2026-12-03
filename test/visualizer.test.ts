@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { commitFiles, git, gitText, recordRef, setRef } from '../src/team/gitrefs.js';
 import type { CommitRecord } from '../src/team/commits.js';
+import { writeLink } from '../src/team/links.js';
 import http from 'node:http';
 import { githubApi } from '../src/team/github.js';
 import { buildData, writeData, type BuildInput } from '../src/visualizer/build.js';
@@ -56,6 +57,49 @@ test('main shows each landed change once, newest first, with what the snapshot c
   assert.deepEqual(index.branches.map(b => [b.name, b.status]), [['feat/x', 'look']]);
   assert.equal(index.branches[0].change, undefined, 'team mode: a branch without a pull request opens no page yet');
   assert.ok(index.sessions.some(s => s.key === 'r1/sX'));
+});
+
+test('a commit someone else rewrote shows the work of the commits it came from, on its branch and on main', () => {
+  const f = fixture();
+  const git = (...args: string[]) => gitText(f.dir, args);
+  const make = (name: string, branch: string) => {
+    git('checkout', '-q', branch);
+    fs.writeFileSync(path.join(f.dir, `${name}.ts`), name); git('add', '-A'); git('commit', '-q', '-m', name);
+    return git('rev-parse', 'HEAD');
+  };
+  git('checkout', '-q', '-b', 'feat/y', 'main');
+  const s = make('s', 'feat/y');
+  const m = make('m', 'main');
+  // g1 (session s1) and g2 (session sX): Alice's. s: Bob's squash of them.
+  const keep = (explained: number) => {
+    const step = { session: 'bob', position: 't1/c1', attribution: 'observed-during-tool', before: null, after: 'x' };
+    const value = { kind: 'wisdom-commit-record', version: 1, commit: { sha: s, subject: 's', committedAt: '2026-11-20T10:00:00Z', tree: '' }, made: 'commit',
+      madeAt: 'x', wisdomVersion: 'test', recorder: 'r2', steps: explained ? [step] : [],
+      files: [{ path: 's.ts', operation: 'create', added: 2, removed: 0, complete: explained === 2, chain: explained ? [0] : [],
+        pieces: [0, 1].map(k => ({ header: `@@ ${k}`, steps: k < explained ? [0] : [], unexplained: k < explained ? 0 : 1 })) }],
+      sessions: explained ? [{ id: 'bob', harness: 'pi', recorder: 'r2', positions: ['t1/c1'] }] : [],
+      ...(explained ? { guide: { text: 'fine', writtenAt: 'x', writer: 'test', problems: [], derived: true } } : {}) };
+    setRef(f.dir, recordRef(s), commitFiles(f.dir, { 'record.json': JSON.stringify(value) }, 'record'));
+  };
+  writeLink(f.dir, { commit: s, from: [f.g1, f.g2], how: 'rebase', basis: 'git', writer: 'w' });
+  writeLink(f.dir, { commit: m, from: [s], how: 'squash-merge', basis: 'github', writer: 'ci', pr: 130 });
+  const build = () => {
+    const files = buildData({ ...input(f.dir, 'team'), branches: [{ name: 'feat/y', ref: 'refs/heads/feat/y' }] });
+    return [s, m].map(sha => files.get(`commit/${sha}.json`) as C.Commit);
+  };
+  const paths = (commit: C.Commit) => commit.files.map(file => file.path);
+  keep(0);
+  for (const commit of build()) {
+    assert.equal(commit.found.by, 'link');
+    assert.deepEqual(paths(commit), ['g1.txt', 'g2.txt']);
+    assert.deepEqual(commit.sessionsNamed.map(x => x.key), ['r1/s1', 'r1/sX']);
+  }
+  keep(1);
+  const [partial, main] = build();
+  assert.equal(partial.found.by, 'record');
+  for (const commit of [partial, main]) assert.deepEqual(paths(commit), ['s.ts', 'g1.txt', 'g2.txt']);
+  keep(2);
+  for (const commit of build()) assert.deepEqual(paths(commit), ['s.ts']);
 });
 
 test('local mode gives every branch its own page, and the build is written whole with its manifest', () => {

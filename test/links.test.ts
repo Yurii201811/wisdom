@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { startDaemon } from '../src/service/daemon.js';
 import { call } from '../src/service/client.js';
-import { readCommit, type CommitRecord } from '../src/team/commits.js';
+import { explainsAll, readCommit, type CommitRecord, type RecordFile } from '../src/team/commits.js';
 import { commitFiles, FETCHED_LINKS, patchId, readFile, recordRef, recordText, setRef, writePolicy, readPolicy } from '../src/team/gitrefs.js';
 import { followLinks, linkRef, ownLink, pairCommits, parseCommitMap, parseRewrites, readLink, writeLink, type CommitLink } from '../src/team/links.js';
 import { installHooks, queueLinks, readOutbox, sendQueuedLinks } from '../src/team/githooks.js';
@@ -206,6 +206,207 @@ test('links: kept once, joined when git reports more, replaced only by a stronge
     writeLink(me.dir, { ...base, commit: e, from: [b], how: 'rewrite', basis: 'patch-id' });
     assert.equal(readLink(me.dir, e)!.basis, 'github');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+/** A record's steps and one file: `n` pieces, the first `explained` of them from a step. */
+const work = (n: number, explained: number): Pick<CommitRecord, 'steps' | 'files'> => ({
+  steps: Array.from({ length: explained }, (_, k) => ({ session: 's', position: `t${k + 1}/c1`, attribution: 'observed-during-tool', before: null, after: null })),
+  files: [{ path: 'a.ts', operation: 'modify', added: n, removed: 0, complete: explained === n, chain: Array.from({ length: explained }, (_, k) => k),
+    pieces: Array.from({ length: n }, (_, k) => ({ header: '@@', steps: k < explained ? [k] : [], unexplained: k < explained ? 0 : 1 })) }] });
+
+test('a record explains its commit only when every piece has a step', () => {
+  const is = (value: Pick<CommitRecord, 'steps' | 'files'>, change: Partial<RecordFile> = {}) =>
+    explainsAll({ ...value, files: value.files.map(file => ({ ...file, ...change })) } as CommitRecord);
+  assert.equal(is(work(2, 2)), true);
+  assert.equal(is(work(2, 1)), false, 'a piece with no step');
+  assert.equal(is(work(2, 0)), false, 'no steps');
+  assert.equal(is(work(1, 1), { pieces: [{ header: '@@', steps: [0], unexplained: 1 }] }), false, 'a piece partly explained');
+  assert.equal(is(work(1, 1), { pieces: undefined }), true, 'a whole file matched');
+  assert.equal(is(work(1, 1), { pieces: undefined, complete: false }), false, 'earlier changes not recorded');
+  assert.equal(is(work(1, 1), { pieces: undefined, chain: [], note: 'binary' }), false, 'a binary file with no step');
+  assert.equal(is(work(1, 1), { pieces: undefined, chain: [], note: 'not-watched' }), true, 'excluded from recording');
+  assert.equal(is(work(1, 0), { pieces: undefined, chain: [], note: 'not-watched' }), false, 'nothing recorded at all');
+});
+
+test('links followed past a record that does not explain its commit: empty gives way, partial stays, complete ends, a hand-written commit is not hidden', { skip: !hasGit }, () => {
+  const root = tempRoot('links-past');
+  try {
+    const me = teamRepo(root, bare(root));
+    const [c1, c2, c3, s, m] = ['c1', 'c2', 'c3', 's', 'm'].map(name => edit(me, `${name}.ts`, () => `${name}\n`, name));
+    const base = { writer: 'w' };
+    writeLink(me.dir, { ...base, commit: s, from: [c1, c2, c3], how: 'rebase', basis: 'git' });
+    writeLink(me.dir, { ...base, commit: m, from: [s], how: 'squash-merge', basis: 'github' });
+    const names = new Map([[c1, 'c1'], [c2, 'c2'], [c3, 'c3'], [s, 's']]);
+    const from = () => followLinks(me.dir, m)!.map(item => `${names.get(item.commit)}${item.record ? '' : ' absent'}`);
+    keepRecord(me.dir, s, work(3, 0));
+    // Nothing earlier is here: the empty record stands, and what is missing is named.
+    assert.deepEqual(from(), ['s', 'c1 absent', 'c2 absent', 'c3 absent']);
+    // Nothing recorded earlier either: it stands alone.
+    for (const sha of [c1, c2, c3]) keepRecord(me.dir, sha, work(1, 0));
+    assert.deepEqual(from(), ['s']);
+    // Recorded work earlier: the empty record gives way; c2, written by hand, is still listed.
+    for (const sha of [c1, c3]) keepRecord(me.dir, sha, work(1, 1));
+    assert.deepEqual(from(), ['c1', 'c2', 'c3']);
+    assert.deepEqual(followLinks(me.dir, m)![0].via.map(link => names.get(link.commit) ?? 'm'), ['m', 's']);
+    // A conflict the rewriter's agent resolved: their record first, then the earlier ones.
+    keepRecord(me.dir, s, work(3, 1));
+    assert.deepEqual(from(), ['s', 'c1', 'c2', 'c3']);
+    // The person who recorded the work rewrote it: their record stands for all of it.
+    keepRecord(me.dir, s, work(3, 3));
+    assert.deepEqual(from(), ['s']);
+    // A loop through a record that explains nothing ends.
+    keepRecord(me.dir, s, work(3, 0));
+    writeLink(me.dir, { ...base, commit: c2, from: [m, s], how: 'amend', basis: 'git' });
+    assert.deepEqual(from(), ['c1', 'c2', 'c3']);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('a CI clone downloads the records behind one that does not explain its commit, and no others', { skip: !hasGit }, () => {
+  const root = tempRoot('links-download');
+  try {
+    const origin = bare(root);
+    const me = teamRepo(root, origin);
+    const [c1, c2, s, d1, d, other] = ['c1', 'c2', 's', 'd1', 'd', 'other'].map(name => edit(me, `${name}.ts`, () => `${name}\n`, name));
+    const base = { writer: 'w', how: 'rebase', basis: 'git' } as const;
+    const m = edit(me, 'm.ts', () => 'm\n', 'm');
+    // m, squashed from s, whose record is empty and which came from c1 and c2.
+    writeLink(me.dir, { ...base, commit: s, from: [c1, c2] });
+    writeLink(me.dir, { ...base, commit: m, from: [s], how: 'squash-merge', basis: 'github' });
+    keepRecord(me.dir, s, work(2, 0));
+    keepRecord(me.dir, c1, work(1, 1)); keepRecord(me.dir, c2, work(1, 1));
+    // d, rewritten from d1 by the person who recorded it: its own record explains it.
+    writeLink(me.dir, { ...base, commit: d, from: [d1] });
+    for (const sha of [d, d1, other]) keepRecord(me.dir, sha, work(1, 1));
+    me.git('push', '-q', '--no-verify', 'origin', 'main', ...[s, m, d].map(sha => `${linkRef(sha)}:refs/wisdom/${me.repoId}/links/${sha}`));
+    pushRecords(me, [c1, c2, s, d1, d, other]);
+    const clone = (name: string) => person(root, name, origin, true);
+    const held = (who: Person) => [c1, c2, s, d1, d, other].map(sha => !!recordText(who.dir, sha));
+
+    const ci = clone('ci');
+    const text = prCheck(ci.dir, `${m}~1..${m}`).text;
+    assert.deepEqual(held(ci), [true, true, true, false, false, false], 'from m: past s, to c1 and c2');
+    assert.match(text, /2 recorded commits stand for it/);
+    assert.match(text, /agent work without a guide/, 'the hidden work is checked again');
+    const ci2 = clone('ci2');
+    prCheck(ci2.dir, `${s}~1..${s}`);
+    assert.deepEqual(held(ci2), [true, true, true, false, false, false], 'from s itself');
+    const ci3 = clone('ci3');
+    prCheck(ci3.dir, `${d}~1..${d}`);
+    assert.deepEqual(held(ci3), [false, false, false, false, true, false], 'a record that explains its commit ends the download');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('glance: a commit someone else rewrote shows its own record, then the records it came from; an amend that adds nothing shows only the pointer', { skip: !hasGit }, async () => {
+  const root = tempRoot('links-glance');
+  const me = teamRepo(root, bare(root));
+  const daemon = await startDaemon(me.data, 0);
+  try {
+    const [c1, c2] = ['c1', 'c2'].map(name => edit(me, `${name}.ts`, () => `${name}\n`, `${name}\n\nWisdom-Record: r-${name === 'c1' ? '1' : '2'}11111111111`));
+    // The message names c1 too, as a squash's does: the link is read, so it is not shown twice.
+    const s = edit(me, 's.ts', () => 's\n', 's\n\nWisdom-Record: r-111111111111\nWisdom-Record: r-999999999999');
+    const m = edit(me, 'm.ts', () => 'm\n', 'm');
+    const session = (name: string, value: ReturnType<typeof work>) => ({ ...value, steps: value.steps.map(step => ({ ...step, session: name })) });
+    writeLink(me.dir, { writer: 'w', commit: s, from: [c1, c2], how: 'rebase', basis: 'git' });
+    writeLink(me.dir, { writer: 'w', commit: m, from: [s], how: 'squash-merge', basis: 'github', pr: 1 });
+    keepRecord(me.dir, c1, { ...session('alice-1', work(1, 1)), recordId: 'r-111111111111' });
+    keepRecord(me.dir, c2, { ...session('alice-2', work(1, 1)), recordId: 'r-211111111111' });
+    keepRecord(me.dir, s, { ...work(2, 0), recordId: 'r-999999999999' });
+    const glance = async (sha: string) => (await call(daemon.connection, '/ledger', { glance: true, commit: sha })).text as string;
+    const froms = (text: string) => [...text.matchAll(/^── (from|carried): (\w+)$/gm)].map(match => `${match[1]} ${match[2]}`);
+    const both = [c1, c2].map(sha => `from ${sha.slice(0, 12)}`);
+
+    let text = await glance(s);
+    assert.deepEqual(froms(text), both, 'an empty record');
+    assert.match(text, /^its own record does not explain all of it; the records from before follow, as the work was then$/m);
+    assert.ok(text.indexOf('record kept when the commit was made') < text.indexOf('── from'), 'its own record first');
+    assert.doesNotMatch(text, /Wisdom-Record lines|the records from before: /);
+    text = await glance(m);
+    assert.deepEqual(froms(text), both, 'from main, past s');
+    assert.match(text, new RegExp(`^through ${s.slice(0, 12)}: rebased, git reported the rewrite$`, 'm'));
+
+    // A conflict the rewriter's agent resolved.
+    keepRecord(me.dir, s, { ...session('bob-1', work(2, 1)), recordId: 'r-999999999999' });
+    text = await glance(s);
+    assert.deepEqual(froms(text), both);
+    assert.ok(text.indexOf('in session bob-1') > 0 && text.indexOf('in session bob-1') < text.indexOf('in session alice-1'), 'the newer work first');
+
+    // An amend by the person who recorded it, with a line typed by hand: nothing to add.
+    const before = edit(me, 'n.ts', () => 'n\n', 'n');
+    const amended = edit(me, 'n.ts', () => 'n2\n', 'n2');
+    writeLink(me.dir, { writer: 'w', commit: amended, from: [before], how: 'amend', basis: 'git' });
+    keepRecord(me.dir, before, session('alice-1', work(1, 1)));
+    keepRecord(me.dir, amended, session('alice-1', work(2, 1)));
+    text = await glance(amended);
+    assert.deepEqual(froms(text), []);
+    assert.match(text, new RegExp(`^the record from before: wisdom glance --commit ${before.slice(0, 12)}$`, 'm'));
+  } finally { await daemon.close(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('check: a commit someone else rewrote is checked with the records it came from; an amend that adds nothing is not failed by its older record', { skip: !hasGit }, () => {
+  const root = tempRoot('links-check');
+  try {
+    const me = teamRepo(root, bare(root));
+    const session = (name: string, value: ReturnType<typeof work>) => ({ ...value, steps: value.steps.map(step => ({ ...step, session: name })) });
+    const guide = { text: 'g', writtenAt: 'x', writer: 'plain', problems: [], derived: true as const };
+    const [c1, c2] = ['c1', 'c2'].map(name => edit(me, `${name}.ts`, () => `${name}\n`, name));
+    const s = edit(me, 's.ts', () => 's\n', 's\n\nWisdom-Record: r-111111111111\nWisdom-Record: r-999999999999');
+    const m = edit(me, 'm.ts', () => 'm\n', 'm');
+    writeLink(me.dir, { writer: 'w', commit: s, from: [c1, c2], how: 'rebase', basis: 'git' });
+    writeLink(me.dir, { writer: 'w', commit: m, from: [s], how: 'squash-merge', basis: 'github', pr: 1 });
+    const keep = (c1Guide: boolean, own = work(2, 0)) => {
+      keepRecord(me.dir, c1, { ...session('alice-1', work(1, 1)), recordId: 'r-111111111111', ...(c1Guide ? { guide } : {}) });
+      keepRecord(me.dir, c2, { ...session('alice-2', work(1, 1)), guide });
+      keepRecord(me.dir, s, { ...session('bob-1', own), recordId: 'r-999999999999', ...(own.steps.length ? { guide } : {}) });
+    };
+    const check = (sha: string) => prCheck(me.dir, `${sha}~1..${sha}`);
+    const missing = `agent work without a guide, in ${c1.slice(0, 12)}, which it came from`;
+
+    keep(false);
+    for (const sha of [s, m]) { assert.equal(check(sha).ok, false); assert.deepEqual(check(sha).commits[0].problems, [missing]); }
+    assert.match(check(s).text, /its own record does not explain all of it; rebased, git reported the rewrite: 2 recorded commits from before checked too/);
+    assert.doesNotMatch(check(s).text, /Wisdom-Record lines/);
+    assert.match(check(s).text, /to fix a guide: /);
+    // A conflict the rewriter's agent resolved, with its guide: the older work is still checked.
+    keep(false, work(2, 1));
+    assert.deepEqual(check(s).commits[0].problems, [missing]);
+    for (const own of [work(2, 0), work(2, 1)]) { keep(true, own); for (const sha of [s, m]) assert.equal(check(sha).ok, true, check(sha).text); }
+
+    const before = edit(me, 'n.ts', () => 'n\n', 'n'), amended = edit(me, 'n.ts', () => 'n2\n', 'n2');
+    writeLink(me.dir, { writer: 'w', commit: amended, from: [before], how: 'amend', basis: 'git' });
+    keepRecord(me.dir, before, session('alice-1', work(1, 1)));
+    keepRecord(me.dir, amended, { ...session('alice-1', work(2, 1)), guide });
+    assert.equal(check(amended).ok, true, check(amended).text);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('push: a new guide for a commit a teammate rewrote reaches the remote from the rewritten branch', { skip: !hasGit }, async () => {
+  const root = tempRoot('links-push');
+  const origin = bare(root);
+  const alice = teamRepo(root, origin);
+  const daemon = await startDaemon(alice.data, 0);
+  try {
+    alice.git('checkout', '-q', '-b', 'feature');
+    const c1 = edit(alice, 'c1.ts', () => 'c1\n', 'c1');
+    const other = edit(alice, 'other.ts', () => 'other\n', 'other');
+    keepRecord(alice.dir, c1, work(1, 1)); keepRecord(alice.dir, other, work(1, 1));
+    alice.git('push', '-q', '--no-verify', 'origin', 'feature'); pushRecords(alice, [c1]);
+    // Bob rewrites c1 alone, and sends the branch and his link. Nothing on Alice's machine links them.
+    const bob = person(root, 'bob', origin, true);
+    bob.git('checkout', '-q', '-b', 'feature', 'origin/main');
+    const s = edit(bob, 'c1.ts', () => 'c1, squashed\n', 's');
+    writeLink(bob.dir, { writer: 'bob', commit: s, from: [c1], how: 'rebase', basis: 'git' });
+    bob.git('push', '-q', '-f', '--no-verify', 'origin', 'feature', `${linkRef(s)}:refs/wisdom/${alice.repoId}/links/${s}`);
+    // Alice moves to Bob's branch, then keeps c1's guide as a new version of its record.
+    alice.git('fetch', '-q', 'origin'); alice.git('reset', '-q', '--hard', 'origin/feature');
+    const old = alice.git('rev-parse', recordRef(c1));
+    const guide = { text: 'g', writtenAt: 'x', writer: 'plain', problems: [], derived: true as const };
+    const record = { ...JSON.parse(recordText(alice.dir, c1)!), guide };
+    setRef(alice.dir, recordRef(c1), commitFiles(alice.dir, { 'record.json': JSON.stringify(record) }, 'guide', old));
+    assert.equal(prCheck(bob.dir, `${s}~1..${s}`).ok, false);
+    await call(daemon.connection, '/team', { action: 'push' });
+    assert.equal(prCheck(bob.dir, `${s}~1..${s}`).ok, true, prCheck(bob.dir, `${s}~1..${s}`).text);
+    assert.doesNotMatch(remoteRefs(origin), new RegExp(`records/${other}`), 'no link leads to it: it does not go');
+  } finally { await daemon.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 // ---------- git's own hook ----------

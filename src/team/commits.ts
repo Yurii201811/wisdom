@@ -482,6 +482,14 @@ export function windowTurns(store: SessionStore, id: string, since: number | und
 /** Recorded steps an agent's tool call made: what makes a commit "agent work". */
 export const agentWork = (record: CommitRecord) => record.steps.some(step => step.attribution === 'observed-during-tool');
 
+/** Does the record account for the whole commit? False when some changed piece has no recorded
+ * step, or none has: the recording it was built from did not see all the work, so the commits a
+ * link says it came from may (a teammate's rebase or squash). Files outside the project or
+ * excluded from recording do not count against a record that has steps. */
+export const explainsAll = (record: CommitRecord) => record.steps.length > 0 && record.files.every(file =>
+  file.note === 'outside-project' || file.note === 'not-watched'
+  || (file.pieces ? file.pieces.every(piece => piece.steps.length > 0 && !piece.unexplained) : file.chain.length > 0 && file.complete));
+
 /** The record for these files. `position` places a recorded change in its session. */
 export function toRecord(files: FileWork[], position: (record: LedgerRecord) => string, harnessOf: (id: string) => string,
   base: Omit<CommitRecord, 'kind' | 'version' | 'steps' | 'files' | 'sessions'>): CommitRecord {
