@@ -359,16 +359,26 @@ function glance(context: Context, from?: number): string {
 
 /** Results on one page, four lines each. */
 const PAGE = 10, RESULT = 4;
-const indexes = new WeakMap<SessionStore, SearchIndex>();
+/** `now` follows the newest version. `old` is the last older version searched, so reading on at a
+ * pinned version never undoes `now`. */
+const indexes = new WeakMap<SessionStore, { now: SearchIndex; old?: { version: number; index: SearchIndex } }>();
 
-function searchIndex(captures: SessionStore): SearchIndex {
-  return indexes.get(captures) ?? indexes.set(captures, new SearchIndex()).get(captures)!;
+function searchIndexes(captures: SessionStore) {
+  return indexes.get(captures) ?? indexes.set(captures, { now: new SearchIndex() }).get(captures)!;
+}
+
+/** After a deletion: only these sessions stay in memory. */
+export function keepSearched(captures: SessionStore, ids: string[]): void {
+  const held = indexes.get(captures);
+  if (!held) return;
+  held.now.keep(new Set(ids));
+  held.old?.index.keep(new Set(ids));
 }
 
 /** Read one more of this project's sessions into its search index, so a search never waits for
  * them all (and the daemon, meanwhile, for the search). False when every one is in. */
 export function warmSearch(captures: SessionStore): boolean {
-  return searchIndex(captures).warm(searchSessions(captures.database.manifests().map(m => ({ id: m.captureId, store: captures })), captures, captures.database.revision));
+  return searchIndexes(captures).now.warm(searchSessions(captures.database.manifests().map(m => ({ id: m.captureId, store: captures })), captures, captures.database.revision));
 }
 
 function searchSessions(sources: { id: string; store: SessionStore }[], captures: SessionStore, version: number): SearchSession[] {
@@ -389,20 +399,22 @@ function searchGlance(captures: SessionStore, version: number, request: LedgerRe
   // A shared copy's versions are its own: it is read as it was imported. This project's own recording of a session is the one shown.
   const copies = shared.filter(s => !own.includes(s.captureId));
   const sources = [...own.map(id => ({ id, store: captures })), ...copies.flatMap(s => { const store = stores(s.captureId); return store ? [{ id: s.captureId, store }] : []; })];
-  const index = searchIndex(captures);
-  index.sync(searchSessions(sources, captures, version));
+  const held = searchIndexes(captures);
+  const wanted = searchSessions(sources, captures, version);
+  let index = held.now;
+  if (version < captures.database.revision) {
+    if (held.old?.version !== version) held.old = { version, index: new SearchIndex() };
+    index = held.old.index;
+  }
+  index.sync(wanted, index === held.now ? undefined : held.now);
 
   const phrases = request.search ?? [];
   const storeOf = new Map(sources.map(s => [s.id, s.store]));
-  const found = index.find({ phrases, file: request.file, since: request.since });
-  // The turn that is asking holds the words it asks with.
-  const running = (hit: { session: string; unfinished: boolean }) => hit.unfinished && storeOf.get(hit.session)!.get(hit.session).manifest.status === 'recording';
-  const hits = found.filter(hit => !running(hit));
+  const hits = index.find({ phrases, file: request.file, since: request.since });
   const all = hits.filter(hit => hit.match?.all).length;
-  const left = found.length - hits.length;
   const asked = [phrases.map(p => JSON.stringify(p)).join(', '), request.file === undefined ? '' : `changed ${JSON.stringify(request.file)}`, request.since ? `since ${request.since}` : ''].filter(Boolean).join(' · ');
   const lines = [`search · ${asked} · ${phrases.length ? `${plural(all, 'turn')} with all the words${hits.length > all ? `, ${number(hits.length - all)} with some` : ''}, best first` : `${plural(hits.length, 'turn')}, newest first`} · version ${version}`,
-    ...(left ? [`left out: ${plural(left, 'turn')} still running`] : [])];
+    ...[...index.failed].sort(([a], [b]) => a.localeCompare(b)).map(([id, why]) => `not searched: session ${id}, which could not be read: ${why.replace(/\s+/g, ' ')}`)];
   const shortIds = sources.map(s => short(s.id));
   const name = (id: string) => shortIds.filter(s => s === short(id)).length > 1 ? id : short(id);
   if (hits.length) lines.push(`To read one, open its position, such as ${JSON.stringify({ capture: name(hits[0].session), open: hits[0].position })}. A result says where the words are, not that it answers the question.`);
@@ -415,7 +427,7 @@ function searchGlance(captures: SessionStore, version: number, request: LedgerRe
     const store = storeOf.get(hit.session)!;
     const harness = store.get(hit.session).manifest.harness;
     const match = i >= shownFrom && i < shownTo ? index.snippet(hit) : undefined;
-    lines.push(`${hit.position} in ${name(hit.session)}  ${harness}  ${minute(hit.at)}${store.shared ? `  shared copy from ${store.shared.project}` : ''} · ${hit.facts}`,
+    lines.push(`${hit.position} in ${name(hit.session)}  ${harness}  ${minute(hit.at)}${store.shared ? `  shared copy from ${store.shared.project}` : ''}${hit.unfinished ? ' · not finished at this version' : ''} · ${hit.facts}`,
       `${INDENT}${hit.label.padEnd(8)}  ${start(hit.input)}`,
       `${INDENT}match     ${match ? `${match.from === 'files' ? 'changed file' : match.from === 'commands' ? 'command' : match.from}${hit.match!.all ? '' : ' (some of the words)'}: ${match.text}` : 'changed the file'}`, '');
   });
@@ -443,10 +455,10 @@ function searchTurns(context: Context): SearchTurn[] {
       // Reading Wisdom is not work on the subject: its searches would find themselves.
       .filter(command => command && !wisdomCommand.test(command));
     const files = [...new Set(own.filter(r => r.type === 'file_change' && r.path).map(r => r.path!))];
-    return { position: `t${i + 1}`, at: turn.observedAt, label: inLabel(turn),
+    return { position: `t${i + 1}`, at: turn.sourceTimestamp ?? turn.observedAt, label: inLabel(turn),
       facts: [callFacts(own, false), files.length ? `changed ${files.slice(0, 3).join(', ')}${files.length > 3 ? ` and ${plural(files.length - 3, 'more file')}` : ''}` : 'no changes'].join(' · '),
       input: String(json(context, turn)?.text ?? ''), reply: [...replies, ...(typeof final === 'string' ? [final] : [])].join('\n'),
-      commands: commands.join('\n'), files, unfinished: i === turns.length - 1 && !settled.some(r => r.seq > turn.seq) };
+      commands: commands.join('\n'), files, unfinished: i === turns.length - 1 && !settled.some(r => r.seq > turn.seq) && calls(own).pending > 0 };
   });
 }
 

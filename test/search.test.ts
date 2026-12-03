@@ -6,13 +6,14 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { startDaemon } from '../src/service/daemon.js';
 import { call } from '../src/service/client.js';
+import { SearchIndex } from '../src/read/search.js';
 import { ledger, warmSearch } from '../src/read/discovery.js';
 import { closeSession, observeSession, openSession } from './session.js';
 
 const day = new Date().toISOString().slice(0, 10);
 
 async function project(run: (box: { root: string; workspace: string; daemon: Awaited<ReturnType<typeof startDaemon>>;
-  turn: (session: string, input: string, reply: string, options?: { command?: string; file?: string; settle?: boolean }) => Promise<void>;
+  turn: (session: string, input: string, reply: string, options?: { command?: string; file?: string; settle?: boolean; pending?: boolean }) => Promise<void>;
   open: (session: string) => Promise<void>; find: (request: object) => Promise<string> }) => Promise<void>) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'wisdom-search-')));
   const workspace = path.join(root, 'project'); fs.mkdirSync(workspace);
@@ -23,13 +24,13 @@ async function project(run: (box: { root: string; workspace: string; daemon: Awa
     await run({ root, workspace, daemon,
       open: async session => { await openSession(c, { harness: 'claude-code', sessionId: session, workspaceRoot: workspace, source: null }); },
       find: async request => (await call(c, '/ledger', { glance: true, ...request })).text,
-      turn: async (session, input, reply, { command, file, settle = true } = {}) => {
+      turn: async (session, input, reply, { command, file, settle = true, pending = false } = {}) => {
         await send(session, 'input', { data: { text: input } });
         if (command || file) {
           const id = randomUUID();
           await send(session, 'tool_started', { toolCallId: id, toolName: 'Bash', data: { input: { command: command ?? 'edit' } } });
           if (file) { fs.mkdirSync(path.dirname(path.join(workspace, file)), { recursive: true }); fs.writeFileSync(path.join(workspace, file), randomUUID()); }
-          await send(session, 'tool_finished', { toolCallId: id, toolName: 'Bash', isError: false, data: { content: 'zzoutput' } });
+          if (!pending) await send(session, 'tool_finished', { toolCallId: id, toolName: 'Bash', isError: false, data: { content: 'zzoutput' } });
         }
         if (settle) await send(session, 'agent_settled', { data: { lastAssistantMessage: reply } });
       } });
@@ -94,16 +95,19 @@ test('file and since narrow a search, and file alone lists the turns that change
   await assert.rejects(find({ search: ['x'], commit: 'HEAD' }), /either commit or search/);
 }));
 
-test('a search is pinned to its version, sees new evidence without one, and leaves out the turn still running', () => project(async ({ open, turn, find }) => {
+test('a search is pinned to its version, sees new evidence without one, and puts the turn that asks last', () => project(async ({ open, turn, find }) => {
   await open('aaaaaaaa-1'); await open('bbbbbbbb-2');
   await turn('aaaaaaaa-1', 'walrus', 'done');
   const before = await find({ search: ['walrus'] });
   const at = Number(/version (\d+)/.exec(before)![1]);
-  await turn('bbbbbbbb-2', 'where did we do the walrus thing', '', { settle: false });
-  assert.match(await find({ search: ['walrus'] }), /left out: 1 turn still running/);
-  assert.deepEqual(places(await find({ search: ['walrus'] })), ['aaaaaaaa t1']);
+  await turn('bbbbbbbb-2', 'where did we do the walrus thing', '', { settle: false, pending: true, command: 'sleep 1' });
+  const asking = await find({ search: ['walrus', 'where did we do the walrus thing'] });
+  assert.deepEqual(places(asking), ['aaaaaaaa t1', 'bbbbbbbb t1']);
+  assert.match(asking, /^t1 in bbbbbbbb .* · not finished at this version · /m);
+  const pinned = Number(/version (\d+)/.exec(asking)![1]);
   await turn('bbbbbbbb-2', 'next', 'ok');
-  assert.equal(places(await find({ search: ['walrus'] })).length, 2);
+  assert.doesNotMatch(await find({ search: ['walrus'] }), /not finished/);
+  assert.equal(await find({ search: ['walrus', 'where did we do the walrus thing'], at: pinned }), asking);
   assert.equal(await find({ search: ['walrus'], at }), before);
 }));
 
@@ -160,4 +164,78 @@ test('imported sessions are searched too, unless this project recorded them itse
     assert.match(text, /^t1 in cccccccc .*shared copy from their-project/m);
     assert.doesNotMatch(text, /a copy of mine/);
   });
+}));
+
+test('closing a session changes no search already answered, and an interrupted turn is not put last', () => project(async ({ open, turn, find, daemon }) => {
+  await open('aaaaaaaa-1'); await open('bbbbbbbb-2');
+  await turn('aaaaaaaa-1', 'walrus', 'done');
+  await turn('bbbbbbbb-2', 'walrus walrus', '', { settle: false });
+  const before = await find({ search: ['walrus'] });
+  assert.doesNotMatch(before, /not finished/);
+  assert.equal(places(before).length, 2);
+  await closeSession(daemon.connection, 'bbbbbbbb-2');
+  assert.equal(await find({ search: ['walrus'], at: Number(/version (\d+)/.exec(before)![1]) }), before);
+}));
+
+test('a session that cannot be read is named, and the others are still searched', () => project(async ({ open, turn, find, daemon }) => {
+  await open('aaaaaaaa-1'); await open('bbbbbbbb-2');
+  await turn('aaaaaaaa-1', 'walrus', 'done');
+  await turn('bbbbbbbb-2', 'walrus', 'done');
+  const { sql } = daemon.captures.database;
+  sql.prepare("INSERT INTO records(id,capture_id,seq,type,body) VALUES('damaged','bbbbbbbb-2',999,'gap','{bad')").run();
+  const text = await find({ search: ['walrus'] });
+  assert.deepEqual(places(text), ['aaaaaaaa t1']);
+  assert.match(text, /^not searched: session bbbbbbbb-2, which could not be read: .+$/m);
+  // Reading ahead does not try it again and again.
+  while (warmSearch(daemon.captures));
+  sql.prepare("DELETE FROM records WHERE id='damaged'").run();
+  const again = await find({ search: ['walrus'] });
+  assert.equal(places(again).length, 2);
+  assert.doesNotMatch(again, /not searched/);
+}));
+
+test('an older version is searched without reading unchanged sessions or disturbing the newest', () => {
+  const reads: string[] = [];
+  const session = (id: string, stamp: string, input: string) => ({ id, stamp, turns: () => { reads.push(`${id}@${stamp}`);
+    return [{ position: 't1', at: '2026-01-01', label: 'in', facts: 'no changes', input, reply: '', commands: '', files: ['src/A.ts', 'b.ts'], unfinished: false }]; } });
+  const now = new SearchIndex(), old = new SearchIndex();
+  const newest = [session('a', '1', 'walrus'), session('b', '2', 'walrus later')], before = [session('a', '1', 'walrus'), session('b', '1', 'tusk')];
+  now.sync(newest); old.sync(before, now);
+  assert.deepEqual(reads, ['a@1', 'b@2', 'b@1']);
+  now.sync(newest); old.sync(before, now);
+  assert.equal(reads.length, 3);
+  assert.deepEqual(old.find({ phrases: ['walrus'] }).map(h => h.session), ['a']);
+  // A copied session is the same as one read: files keep their case and their separate names.
+  const fresh = new SearchIndex(); fresh.sync(before);
+  assert.deepEqual(old.find({ phrases: ['walrus'], file: 'src/a.ts' }).map(h => [h.session, old.snippet(h)]), fresh.find({ phrases: ['walrus'], file: 'src/a.ts' }).map(h => [h.session, fresh.snippet(h)]));
+  assert.deepEqual(old.find({ phrases: ['A.ts'] }).map(h => old.snippet(h)), fresh.find({ phrases: ['A.ts'] }).map(h => fresh.snippet(h)));
+});
+
+test('a dropped session leaves no word of it in the index', () => {
+  const index = new SearchIndex();
+  const session = (id: string, input: string) => ({ id, stamp: '1', turns: () => [{ position: 't1', at: '2026-01-01', label: 'in', facts: '', input, reply: '', commands: '', files: [], unfinished: false }] });
+  index.sync([session('a', 'zebramarker'), session('b', 'stays')]);
+  // Every byte of it: rows, and FTS5's own blocks, where words are stored after their first letters.
+  const { sql } = index as unknown as { sql: import('node:sqlite').DatabaseSync };
+  const bytes = () => JSON.stringify(sql.prepare('SELECT * FROM turns').all()) + JSON.stringify(sql.prepare('SELECT * FROM words_content').all())
+    + sql.prepare('SELECT block FROM words_data').all().map(r => Buffer.from(r.block as Uint8Array).toString('latin1')).join('');
+  assert.match(bytes(), /ebramark/);
+  index.keep(new Set(['b']));
+  assert.doesNotMatch(bytes(), /ebramark/);
+  assert.deepEqual(index.find({ phrases: ['stays'] }).map(h => h.session), ['b']);
+});
+
+test('deleting a session drops it from every index, without waiting for a search', t => project(async ({ open, turn, find, daemon }) => {
+  await open('aaaaaaaa-1'); await open('bbbbbbbb-2');
+  await turn('aaaaaaaa-1', 'walrus', 'done');
+  await turn('bbbbbbbb-2', 'stays', 'done');
+  const at = Number(/version (\d+)/.exec(await find({ search: ['walrus'] }))![1]);
+  await turn('bbbbbbbb-2', 'later', 'done');
+  await find({ search: ['walrus'], at });
+  await closeSession(daemon.connection, 'aaaaaaaa-1');
+  const kept: string[][] = [];
+  const keep = SearchIndex.prototype.keep;
+  t.mock.method(SearchIndex.prototype, 'keep', function (this: SearchIndex, ids: Set<string>) { kept.push([...ids]); keep.call(this, ids); });
+  await call(daemon.connection, '/delete', { sessions: ['aaaaaaaa-1'] });
+  assert.deepEqual(kept, [['bbbbbbbb-2'], ['bbbbbbbb-2']]);
 }));

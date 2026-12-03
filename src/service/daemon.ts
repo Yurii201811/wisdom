@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { backups, repair, repairTargets, restore } from '../setup/repair.js';
-import { warmSearch } from '../read/discovery.js';
+import { keepSearched, warmSearch } from '../read/discovery.js';
 import { Captures } from '../record/captures.js';
 import { SharedLibrary, readLedger, readView } from '../share/shared.js';
 import { hookSchema, viewSchema } from '../core/schema.js';
@@ -115,6 +115,8 @@ export async function startDaemon(dataDir: string, port = 7434, options: { dashb
   const library = new SharedLibrary(path.join(dataDir, 'shared'));
   const watcher = new CommitWatcher(captures, dataDir);
   const checks = doctor(dataDir);
+  // What a deletion took out must not stay in the search index either.
+  const forgetSearched = () => keepSearched(captures, [...captures.database.manifests().map(m => m.captureId), ...library.all.flatMap(store => store.ids)]);
   const token = randomBytes(32).toString('hex');
   let dashboard: ReturnType<typeof startDashboard> | undefined;
   let commits: ReturnType<typeof startCommits> | undefined;
@@ -165,12 +167,12 @@ export async function startDaemon(dataDir: string, port = 7434, options: { dashb
         const { action, remote, session } = (input ?? {}) as { action?: string; remote?: string; session?: string };
         watcher.poll(true);
         if (action === 'push') { send(200, push(captures, dataDir, remote)); return; }
-        if (action === 'fetch') { send(200, fetchTeam(captures, library, dataDir, remote)); return; }
+        if (action === 'fetch') { const result = fetchTeam(captures, library, dataDir, remote); forgetSearched(); send(200, result); return; }
         if (action === 'delete' && session) { send(200, { key: deleteTeamSession(captures, dataDir, session, remote) }); return; }
         if (action === 'prune') { send(200, { removed: prune(captures, remote) }); return; }
         throw new Error('Use action push, fetch, delete (with session) or prune.');
       }
-      if (url.pathname === '/delete') { send(200, deleteSessions(captures, input)); return; }
+      if (url.pathname === '/delete') { const result = deleteSessions(captures, input); forgetSearched(); send(200, result); return; }
       if (url.pathname === '/storage') { send(200, captures.storage()); return; }
       if (url.pathname === '/doctor') { send(200, await checks((input as any)?.fresh === true)); return; }
       if (url.pathname === '/repair') {

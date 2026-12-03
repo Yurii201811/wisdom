@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 export interface SearchTurn {
   position: string; at: string; label: string; facts: string;
   input: string; reply: string; commands: string; files: string[];
-  /** The session's last turn, and the harness has not reported it finished. */
+  /** Still going at this version, by its records alone: the last turn, not reported finished, a call without its result. */
   unfinished: boolean;
 }
 /** A session to search. `stamp` changes whenever what can be read of it does. */
@@ -24,36 +24,54 @@ const RRF = 60;
 const PER_SESSION = 3;
 
 /** Full-text search over turns, in memory: built from the recordings, never stored, so no body
- * has a second copy on disk and a deleted session is gone from it at the next search.
+ * has a second copy on disk. A deletion takes its session out at once (`keep`).
  * ponytail: every start reads every session again, one at a time in the background (`warm`);
  * keep the index in a file of its own beside the ledger if that is ever felt.
  */
 export class SearchIndex {
   private sql = new DatabaseSync(':memory:');
   private stamps = new Map<string, string>();
+  /** Sessions that could not be read, and why. Read again when they change. */
+  readonly failed = new Map<string, string>();
 
   constructor() {
-    this.sql.exec(`CREATE TABLE turns (row INTEGER PRIMARY KEY, session TEXT, position TEXT, at TEXT, label TEXT, facts TEXT, input TEXT, files TEXT, unfinished INTEGER);
+    this.sql.exec(`PRAGMA secure_delete=ON;
+      CREATE TABLE turns (row INTEGER PRIMARY KEY, session TEXT, position TEXT, at TEXT, label TEXT, facts TEXT, input TEXT, files TEXT, unfinished INTEGER);
       CREATE INDEX turns_session ON turns(session);
-      CREATE VIRTUAL TABLE words USING fts5(${columns.join(', ')}, tokenize='porter unicode61');`);
+      CREATE VIRTUAL TABLE words USING fts5(${columns.join(', ')}, tokenize='porter unicode61');
+      -- Without this, FTS5 keeps a deleted turn's words in its index until it next merges.
+      INSERT INTO words(words, rank) VALUES('secure-delete', 1);`);
   }
 
-  /** Bring the index to exactly these sessions, reading only those that changed. */
-  sync(sessions: SearchSession[]): void {
-    const wanted = new Set(sessions.map(s => s.id));
-    const gone = [...this.stamps.keys()].filter(id => !wanted.has(id));
-    const changed = sessions.filter(s => this.stamps.get(s.id) !== s.stamp).map(s => ({ ...s, read: s.turns() }));
-    if (gone.length || changed.length) this.write(gone, changed);
+  /** Bring the index to exactly these sessions, reading only those that changed. One that `from`
+   * already holds at the same stamp is copied instead of read. */
+  sync(sessions: SearchSession[], from?: SearchIndex): void {
+    this.keep(new Set(sessions.map(s => s.id)));
+    const changed = sessions.filter(s => this.stamps.get(s.id) !== s.stamp)
+      .map(s => from?.stamps.get(s.id) === s.stamp ? { ...s, read: from.turns(s.id), failed: from.failed.get(s.id) } : read(s));
+    if (changed.length) this.write([], changed);
+  }
+
+  /** Drop every session not named. */
+  keep(ids: Set<string>): void {
+    const gone = [...this.stamps.keys()].filter(id => !ids.has(id));
+    if (gone.length) this.write(gone, []);
+  }
+
+  private turns(session: string): SearchTurn[] {
+    return (this.sql.prepare(`SELECT t.position, t.at, t.label, t.facts, t.unfinished, ${columns.map(c => `w.${c}`).join(', ')}
+      FROM turns t JOIN words w ON w.rowid=t.row WHERE t.session=? ORDER BY t.row`).all(session) as any[])
+      .map(t => ({ ...t, files: t.files ? t.files.split('\n') : [], unfinished: !!t.unfinished }));
   }
 
   /** Read one session not indexed yet, so a first search need not read them all. False when none is left. */
   warm(sessions: SearchSession[]): boolean {
     const next = sessions.find(s => !this.stamps.has(s.id));
-    if (next) this.write([], [{ ...next, read: next.turns() }]);
+    if (next) this.write([], [read(next)]);
     return !!next;
   }
 
-  private write(gone: string[], changed: (SearchSession & { read: SearchTurn[] })[]): void {
+  private write(gone: string[], changed: Read[]): void {
     this.sql.exec('BEGIN');
     try {
       for (const id of [...gone, ...changed.map(s => s.id)]) {
@@ -68,11 +86,15 @@ export class SearchIndex {
       }
       this.sql.exec('COMMIT');
     } catch (error) { this.sql.exec('ROLLBACK'); throw error; }
-    for (const id of gone) this.stamps.delete(id);
-    for (const s of changed) this.stamps.set(s.id, s.stamp);
+    for (const id of gone) { this.stamps.delete(id); this.failed.delete(id); }
+    for (const s of changed) {
+      this.stamps.set(s.id, s.stamp);
+      if (s.failed === undefined) this.failed.delete(s.id); else this.failed.set(s.id, s.failed);
+    }
   }
 
-  /** Every turn that matches, best first. For each phrase, turns with all its words come before
+  /** Every turn that matches, best first; a turn not finished goes last, since the one asking holds
+   * the words it asks with. For each phrase, turns with all its words come before
    * turns with some of them; the phrases' rankings are then merged. No words: newest first.
    */
   find({ phrases, file, since }: SearchQuery): SearchHit[] {
@@ -107,13 +129,14 @@ export class SearchIndex {
     const best = [...scores].sort(([a, x], [b, y]) => y.score - x.score || order(turns.get(a)!, turns.get(b)!))
       .map(([row, { match }]) => ({ ...turns.get(row)!, match }));
     const seen = new Map<string, number>();
-    const first: SearchHit[] = [], rest: SearchHit[] = [];
+    const first: SearchHit[] = [], rest: SearchHit[] = [], unfinished: SearchHit[] = [];
     for (const hit of best) {
+      if (hit.unfinished) { unfinished.push(hit); continue; }
       const n = (seen.get(hit.session) ?? 0) + 1;
       seen.set(hit.session, n);
       (n <= PER_SESSION ? first : rest).push(hit);
     }
-    return [...first, ...rest];
+    return [...first, ...rest, ...unfinished];
   }
 
   /** The part of the turn that holds the words, and whose it is. */
@@ -126,6 +149,14 @@ export class SearchIndex {
     const from = columns.find(name => row[name] === row.best) ?? 'reply';
     return { from, text: String(row.best).replace(/\s+/g, ' ').trim() };
   }
+}
+
+type Read = SearchSession & { read: SearchTurn[]; failed?: string };
+
+/** One session that cannot be read never stops the others from being searched. */
+function read(session: SearchSession): Read {
+  try { return { ...session, read: session.turns() }; }
+  catch (error) { return { ...session, read: [], failed: error instanceof Error ? error.message : String(error) }; }
 }
 
 const normal = (file: string) => file.replace(/\\/g, '/').toLowerCase();

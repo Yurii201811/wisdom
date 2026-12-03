@@ -75,14 +75,15 @@ tool is shown in full. Unknown tools are always shown in full.
 | Text | Meaning |
 | --- | --- |
 | `search · "…" · 3 turns with all the words, 12 with some, best first` | What was searched, and how many turns hold every word of a phrasing, or only some. |
-| `left out: 1 turn still running` | Turns in progress are not listed: the one asking holds the words it asks with. |
+| `not searched: session <id>, which could not be read: …` | That session's turns are missing from the answer, and why. The others are searched. |
 | `t10 in 7e1f2a3b  claude-code  <time> · …` | A turn, its session, and its call and change facts (subagents included). |
+| `not finished at this version` | The session's last turn, with no finish reported and a call still without its result. It goes last in a word search, because the turn that asks holds the words it asks with. |
 | `match  reply: …` | Where its words are: `input`, `reply`, `command` or `changed file`. `(some of the words)` when it does not hold them all. |
 
 The inputs, all replies, shell commands and changed file names of a turn are searched; tool
-output, patches, thinking and commands that read Wisdom are not. Each phrasing ranks turns that
-hold all its words first (BM25, English word endings ignored), then those with some; the
-phrasings' rankings are merged (reciprocal rank fusion). After three turns a session's others
+output, patches, thinking and commands that read Wisdom (even if they also do other work) are
+not. Each phrasing ranks turns that hold all its words first (BM25, English word endings
+ignored), then those with some; the phrasings' rankings are merged (reciprocal rank fusion). After three turns a session's others
 go last. No model is used, and the index is in the daemon's memory, never on disk. Shared
 copies are searched at their own versions.
 
