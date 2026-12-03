@@ -21,7 +21,7 @@ import { redactSecrets } from './share/secrets.js';
 import { prCheck } from './team/team.js';
 import { relink, setSync, syncOn, workflowFile, writeWorkflow } from './team/relink.js';
 import { oldPolicyNote, POLICY_FILE, policyCommands, readPolicy, trustCommands, trusted, writePolicy } from './team/gitrefs.js';
-import { guideCommit, installHooks, LOCAL_HOOKS, removeHooks, runGitHook } from './team/githooks.js';
+import { guideCommit, installHooks, LOCAL_HOOKS, pushNotes, removeHooks, runGitHook } from './team/githooks.js';
 import { guidesOn, setGuides } from './team/guides.js';
 import { problemSummary, writtenBy } from './team/plain.js';
 import { serveMcp } from './service/mcp.js';
@@ -874,7 +874,7 @@ async function teamCommand(command: string, args: string[], values: { remote?: s
     const record = guideCommit(dataDir, action);
     const sha = record.commit.sha.slice(0, 12);
     console.log(`Guide written by ${writtenBy(record.guide!)} for ${sha} · ${record.guide!.problems.length ? `did not pass Wisdom's check: ${problemSummary(record.guide!.problems)}` : 'it passed Wisdom\'s check.'}`);
-    console.log(`Kept in refs/wisdom/records/${record.commit.sha}${team ? ', and sent with your next push' : ', on this machine only'}. Read it: wisdom glance --commit ${sha}`);
+    console.log(`Kept in refs/wisdom/records/${record.commit.sha}${team ? ', and sent with your next push, when it becomes final if it passed. CI does not run for a guide alone: re-run the check after that push.' : ', on this machine only'}. Read it: wisdom glance --commit ${sha}`);
     return 0;
   }
   if (command === 'check') throw new Error('Use: wisdom check --range <base>..<head>, in CI. A commit\'s guide is written and checked by itself after the commit.');
@@ -899,6 +899,7 @@ async function teamCommand(command: string, args: string[], values: { remote?: s
     const result = await call(connection, '/team', { action: 'push', remote: values.remote });
     for (const s of result.sessions) console.log(`session ${s.id}: ${s.state}${s.heldBack ? ' (tried again at each push)' : ''}`);
     console.log(`${result.records} commit record${result.records === 1 ? '' : 's'}${result.links ? ` and ${result.links} commit link${result.links === 1 ? '' : 's'}` : ''} pushed to ${result.remote}.${result.recordRedactions ? ` ${result.recordRedactions} possible secret${result.recordRedactions === 1 ? '' : 's'} redacted in them first.` : ''}`);
+    for (const line of pushNotes(result)) console.log(line[0].toUpperCase() + line.slice(1));
     if (result.linksFailed) console.log(`Commit links not sent: ${result.linksFailed}. They stay here and go with the next push.`);
     if (result.missing.length) { console.log(`Not on ${result.remote} yet, so reviewers cannot open them: ${result.missing.join(', ')}`); return 1; }
     console.log('Ready: every session these records name is on the remote.');

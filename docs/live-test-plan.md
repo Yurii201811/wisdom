@@ -216,7 +216,7 @@ workflow instead (`npm install -g ./<file>.tgz`): never publish a test version.
 | --- | --- | --- | --- |
 | 6.1 | Push the workflow | The Actions tab | Runs on each PR |
 | 6.2 | PR with an agent commit and a model guide | The check | Green: `agent work · guide by … · 1 sessions` |
-| 6.3 | A guide-off agent commit (4.8) | The check | Green: `guide by Wisdom, no model (wisdom guide off)` |
+| 6.3 | A guide-off agent commit (4.8) | The check | Green, with a warning: `guide by Wisdom, no model (wisdom guide off)` |
 | 6.3b | An agent commit with no writer (4.10) | The check | Red: `agent work without a guide (no guide writer …)` |
 | 6.4 | An agent commit whose session stayed home (5.5) | The check | Red: `session … is not on origin` |
 | 6.5 | A commit made with `wisdom team hooks off` | The check | `no record: …`, not counted as red |

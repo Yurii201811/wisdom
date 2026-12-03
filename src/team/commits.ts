@@ -311,6 +311,8 @@ export interface RecordWindow { since?: { commit: string; at: string }; until: s
  * derived, never evidence: Wisdom checks that it covers every item and that each citation
  * exists, and keeps what that check found. */
 export interface RecordGuide { text: string; writtenAt: string; writer: string; problems: string[]; derived: true;
+  /** The git name of the person whose machine wrote it, in team mode: git does not verify it. */
+  by?: string;
   /** How long the writer ran, and what it cost when it says (Claude Code does). */
   seconds?: number; costUsd?: number;
   /** Of `items` the commit's guide answers, how many the model left out and Wisdom filled from

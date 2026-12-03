@@ -5,12 +5,12 @@ import { fileURLToPath } from 'node:url';
 import { buildRecord } from '../read/discovery.js';
 import { ReadStore } from '../storage/readstore.js';
 import { startDetached } from '../service/client.js';
-import { agentWork, readCommit, type CommitRecord } from './commits.js';
-import { commitFiles, git, gitText, listRefs, oldPolicyNote, patchId, readFile, readPolicy, recordIds, recordRef, recorderId, resolve, setRef, teamCommit, type Policy } from './gitrefs.js';
+import { agentWork, readCommit, type CommitRecord, type RecordGuide } from './commits.js';
+import { commitFiles, FETCHED_RECORDS, git, gitIdentity, gitText, listRefs, oldPolicyNote, patchId, readFile, readPolicy, recordIds, recordRef, recorderId, remoteRef, resolve, setRef, teamCommit, type Policy } from './gitrefs.js';
 import { writeGuide } from './writer.js';
 import { guidesOn } from './guides.js';
 import { problemSummary, writtenBy } from './plain.js';
-import { push, pushHistory, pushLinks, type PushResult } from './team.js';
+import { fetchOnly, finalGuide, passed, push, pushHistory, pushLinks, remoteRefs, type PushResult } from './team.js';
 import { parseRewrites, writeLink } from './links.js';
 
 /** What git gave the hook on stdin; empty when there is none. */
@@ -199,6 +199,21 @@ function keepRecord(project: string, sha: string, record: CommitRecord): void {
     `wisdom record for ${sha}`, resolve(project, recordRef(sha))));
 }
 
+/** Keep a guide just written, or why there is none. The writer can take minutes, so the record is
+ * read again: whatever came to it meanwhile stays, and only the guide is added. `replace`: over a
+ * guide already there (wisdom guide <commit>). Returns the record as it now is. */
+function keepGuide(project: string, sha: string, written: { guide?: RecordGuide; missing?: string }, policy: Policy | undefined, replace: boolean): CommitRecord {
+  const record = JSON.parse(readFile(project, recordRef(sha), 'record.json')!.toString('utf8')) as CommitRecord;
+  if (record.guide && (!replace || (policy && finalGuide(project, sha)))) return record;
+  if (written.guide) {
+    const by = policy && policy.identity !== false ? gitIdentity(project)?.name : undefined;
+    record.guide = { ...written.guide, ...(by ? { by } : {}) };
+    delete record.guideMissing;
+  } else if (written.missing) record.guideMissing = written.missing;
+  keepRecord(project, sha, record);
+  return record;
+}
+
 /** Keep the record for one commit, unless one is kept already, then have its guide written
  * and kept with it, unless it has one. `requested` (wisdom guide <commit>) has a model write the
  * guide even when one is there; `guide: false` keeps the record only. */
@@ -224,8 +239,8 @@ export function recordCommit(dataDir: string, sha: string, options: { requested?
       keepRecord(project, sha, record);
     }
     if (options.guide !== false && (options.requested || (!record.guide && !record.guideMissing))) {
-      const { guide, missing } = writeGuide(store, record, dataDir, policy, options.requested, options.settings?.guides);
-      if (guide || missing) { record.guide = guide; record.guideMissing = missing; keepRecord(project, sha, record); }
+      const written = writeGuide(store, record, dataDir, policy, options.requested, options.settings?.guides);
+      if (written.guide || written.missing) record = keepGuide(project, sha, written, policy, !!options.requested);
     }
     return record;
   } finally { store.close(); }
@@ -242,7 +257,9 @@ function madeHere(project: string, sha: string): boolean {
 
 /** `wisdom guide <commit>`: a model writes the guide of one commit now, from its kept record
  * and the window stored in it, in any mode. It replaces a guide already there, as a new
- * version of the record's ref. A commit of yours whose job after the commit died gets its
+ * version of the record's ref, unless that guide passed its check and was pushed: then it is
+ * final (policy 6.12). While it writes it is a job like the one after a commit, so a push waits
+ * for it and a second writer is refused. A commit of yours whose job after the commit died gets its
  * record kept now (`record kept later`). It refuses, and writes nothing, when the commit has
  * no record and is not yours, has no agent work, or a session it must read is no longer here. */
 export function guideCommit(dataDir: string, ref: string): CommitRecord {
@@ -250,8 +267,21 @@ export function guideCommit(dataDir: string, ref: string): CommitRecord {
   let sha: string;
   try { sha = gitText(project, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]); } catch { throw new Error(`${ref} is not a commit here.`); }
   const short = sha.slice(0, 12);
+  const policy = readPolicy(project);
+  for (let waited = 0; waited < 2_000 && jobs(dataDir).running.some(job => job.sha === sha); waited += 100) sleep(100);
+  if (jobs(dataDir).running.some(job => job.sha === sha)) throw new Error(`A guide is already being written for ${short}. Read it in a moment: wisdom glance --commit ${short}`);
+  if (policy) {
+    // Ask the remote what it holds. Where it cannot be asked, what this clone last saw decides,
+    // and a final guide there still wins at the next push.
+    try {
+      const remote = policy.remote ?? 'origin', refs = remoteRefs(project, remote, policy);
+      fetchOnly(project, remote, refs, [[remoteRef(policy.repoId, recordRef(sha)), `${FETCHED_RECORDS}${sha}`]]);
+    } catch { /* offline, or no such remote */ }
+    const final = finalGuide(project, sha);
+    if (final) throw new Error(`${short} already has a guide, by ${writtenBy(final)}${final.by ? ` for ${final.by}` : ''}, ${final.writtenAt.slice(0, 16).replace('T', ' ')}Z. It passed its check and was pushed, so it is final.`);
+  }
   let bytes = readFile(project, recordRef(sha), 'record.json');
-  if (!bytes && madeHere(project, sha) && jobs(dataDir).running.every(job => job.sha !== sha)) {
+  if (!bytes && madeHere(project, sha)) {
     recordCommit(dataDir, sha, { guide: false });
     dropJob(dataDir, sha);
     bytes = readFile(project, recordRef(sha), 'record.json');
@@ -266,12 +296,14 @@ export function guideCommit(dataDir: string, ref: string): CommitRecord {
     const gone = record.sessions.filter(session => !here.has(session.id)).map(session => session.id);
     if (gone.length) throw new Error(`No guide written: the guide must read ${gone.length === 1 ? 'session' : 'sessions'} ${gone.join(', ')}, `
       + `which ${gone.length === 1 ? 'is' : 'are'} no longer recorded here (deleted, or made on another machine). The record stays as it is.`);
-    const { guide, missing } = writeGuide(store, record, dataDir, readPolicy(project), true);
+    writeJob(dataDir, { sha, at: new Date().toISOString(), attempts: 1, pid: process.pid });
+    const { guide, missing } = writeGuide(store, record, dataDir, policy, true);
     if (!guide) throw new Error(`No guide written: ${missing ?? 'the writer gave none'}. The record stays as it is.`);
-    record.guide = guide; delete record.guideMissing;
-    keepRecord(project, sha, record);
-    return record;
-  } finally { store.close(); }
+    if (passed(record.guide) && !passed(guide)) throw new Error(`The new guide did not pass its check (${problemSummary(guide.problems)}), so the one already there stays.`);
+    const kept = keepGuide(project, sha, { guide }, policy, true);
+    if (kept.guide?.text !== guide.text) throw new Error(`${short} got a final guide from the remote while this one was written, so that one stays.`);
+    return kept;
+  } finally { dropJob(dataDir, sha); store.close(); }
 }
 
 /** Keep the record and guide of each commit whose job died, here and now (pre-push). */
@@ -354,6 +386,15 @@ export function sendQueuedLinks(dataDir: string): { sent: number } | { failed: s
     jobLine(dataDir, `links outbox · not sent: ${cause}`);
     return { failed: cause };
   }
+}
+
+/** What a push says about records it did not send over the remote's. */
+export function pushNotes(result: Pick<PushResult, 'lost' | 'changed' | 'remote'>): string[] {
+  const names = (commits: string[]) => commits.map(commit => commit.slice(0, 12)).join(', ');
+  return [
+    ...(result.lost.length ? [`${names(result.lost)} already had a final guide on ${result.remote}, so that one stays and yours was dropped.`] : []),
+    ...(result.changed.length ? [`the record of ${names(result.changed)} on ${result.remote} was changed after its guide was final. This clone keeps the one it saw first and pushes nothing over it.`] : []),
+  ];
 }
 
 /** `wisdom githook <name>`: what each hook does. It never throws: a hook must not fail git.
@@ -443,6 +484,7 @@ export function runGitHook(name: string, args: string[], dataDir: string, log: (
         log(`Wisdom: ${result.records} commit record${result.records === 1 ? '' : 's'}${result.links ? `, ${result.links} commit link${result.links === 1 ? '' : 's'}` : ''} and ${result.sessions.filter(s => s.state.startsWith('new')).length} session version(s) sent to ${result.remote}.`
           + (result.recordRedactions ? ` ${result.recordRedactions} possible secret${result.recordRedactions === 1 ? '' : 's'} redacted in the records first.` : '')
           + (result.missing.length ? ` Not on the remote, so reviewers cannot open them: ${result.missing.join(', ')}` : ''));
+        for (const line of pushNotes(result)) log(`Wisdom: ${line}`);
         const held = result.sessions.filter(s => s.heldBack);
         if (held.length) log(`Wisdom: held back ${held.map(s => `${s.id.slice(0, 8)} (${s.heldBack})`).join(', ')}; it is tried again at each push.`);
         if (result.linksFailed) {

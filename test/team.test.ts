@@ -117,7 +117,7 @@ test('team mode: every commit gets its link line, a model writes the guide after
 
     const own = (await call(daemon.connection, '/ledger', { glance: true, commit: 'HEAD' })).text;
     assert.match(own, /^record kept when the commit was made, /m);
-    assert.match(own, /^guide · written by .* \(model not named\), \S+ \S+ · derived, not evidence · Wisdom checked that it covers every item and that its citations exist, not that it is right$/m);
+    assert.match(own, /^guide · written by .* \(model not named\) for alice \(git name, unverified\), \S+ \S+ · derived, not evidence · Wisdom checked that it covers every item and that its citations exist, not that it is right$/m);
 
     // The person's own push carries the sessions and the records.
     const pushed = spawnSync('git', ['push', 'origin', 'main'], { cwd: alice.dir, encoding: 'utf8', windowsHide: true });

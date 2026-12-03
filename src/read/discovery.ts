@@ -561,7 +561,7 @@ export function renderRecord(record: CommitRecord, version: number | undefined, 
   }
   if (record.guide) {
     const { guide } = record;
-    lines.push('', `guide · written by ${writtenBy(guide)}, ${minute(guide.writtenAt)} · derived, not evidence · ${guide.problems.length
+    lines.push('', `guide · written by ${writtenBy(guide)}${guide.by ? ` for ${guide.by} (git name, unverified)` : ''}, ${minute(guide.writtenAt)} · derived, not evidence · ${guide.problems.length
       ? `did not pass Wisdom's check: ${problemSummary(guide.problems)}` : 'Wisdom checked that it covers every item and that its citations exist, not that it is right'}`);
     for (const line of guide.text.replace(/\s+$/, '').split(/\r?\n/)) lines.push(line ? INDENT + line : '');
   } else if (record.guideMissing) lines.push('', `guide · none: ${record.guideMissing}`);

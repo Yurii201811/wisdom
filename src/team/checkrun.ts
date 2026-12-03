@@ -14,7 +14,7 @@
 import fs from 'node:fs';
 import { readPolicy } from './gitrefs.js';
 import { postCheckRun, type CheckRun } from './github.js';
-import type { CheckedCommit } from './team.js';
+import { fixes, guideWarnings, type CheckedCommit } from './team.js';
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -33,7 +33,9 @@ export function checkRunText(result: { ok: boolean; text: string; commits: Check
   // run page as Details, whatever details_url says, so this link is what reaches the dashboard.
   const detailsUrl = dashboard && pr ? `${dashboard.replace(/\/+$/, '')}/#/change/${pr}` : undefined;
   if (detailsUrl) parts.push(`**[Open this pull request on the team's dashboard](${detailsUrl})**, with its commits and the sessions behind them. It updates a few minutes after each push.`, '');
-  if (attention.length) parts.push('**Needs attention**', '', ...attention.map(c => line(c, c.problems.join('; '))), '');
+  if (attention.length) parts.push('**Needs attention**', '', ...attention.map(c => line(c, c.problems.join('; '))), '', ...fixes(commits).map(fix => `To fix ${fix}.`), '');
+  const warnings = guideWarnings(commits);
+  if (warnings.length) parts.push('**Warnings** (these fail nothing)', '', ...warnings.map(warning => `- ${warning}`), '');
   if (unrecorded.length) parts.push('**No record**: made without Wisdom, not linked yet, or its record not pushed. These fail nothing.', '',
     ...unrecorded.map(c => line(c, 'no record')), '');
   if (!attention.length && commits.length) parts.push('Every commit with a record passes: a guide where there is agent work, and every session it names is on the remote.', '');
@@ -53,6 +55,9 @@ export async function reportCheck(cwd: string, remote: string, result: { ok: boo
   let dashboard: string | undefined;
   try { dashboard = (readPolicy(cwd) as { commits?: { url?: string } } | undefined)?.commits?.url; } catch { dashboard = undefined; }
   const run = checkRunText(result, dashboard, pr);
+
+  // GitHub shows these as annotations on the run; they change no outcome.
+  lines.push(...guideWarnings(result.commits).map(warning => `::warning title=Wisdom::${warning}`));
 
   if (env.GITHUB_STEP_SUMMARY) {
     try { fs.appendFileSync(env.GITHUB_STEP_SUMMARY, `## Wisdom\n\n**${run.title}**\n\n${run.summary}\n`); }
