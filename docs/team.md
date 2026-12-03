@@ -360,14 +360,20 @@ rewrite or can prove it, never from a commit message and never from a model:
 | `commit-map` | `wisdom team relink --commit-map` | `git filter-repo`'s own list |
 
 A commit two different people link (your rebase, then CI's squash) is followed down: links of
-links lead to the records. Where links and the message disagree, the link wins. A stronger link
+links lead to the records, past a record that does not explain its whole commit. Where links and the message disagree, the link wins. A stronger link
 replaces a weaker one as a new version on top, so its history stays.
 
 What a reader shows, `glance --commit` and the CI check alike:
 
 - its own record, when it has one. A rebased commit has one (git runs `post-commit` for it), and
   its link adds a line saying where it came from, and how to read that record.
-- else its link: `squash merge of PR #12, from GitHub's pull request: it came from 2 commits;
+- and, when its own record leaves some of the commit unexplained, the records its link leads to
+  (`its own record does not explain all of it; the records from before follow, as the work was
+  then`). A teammate who rebases or squashes your commits gets a record built from their own
+  recordings, which do not hold your sessions. Nothing is added when the older records have no
+  step the commit's own lacks (an amend of your own). The check then asks for the older commit's
+  guide by its sha.
+- with no record of its own, its link: `squash merge of PR #12, from GitHub's pull request: it came from 2 commits;
   their records follow`, each under `── from: <commit>`. A one-to-one link whose change is not
   the same as the old commit's (an amend that changed files, a cleanup that removed one) says
   `its change differs from the commit it came from (edited in the rewrite)`.
@@ -375,7 +381,7 @@ What a reader shows, `glance --commit` and the CI check alike:
 - else `no record or link: made without Wisdom, or not linked yet (wisdom team relink)`.
 
 **The backup line.** GitHub puts the squashed commits' messages in its body, so their
-`Wisdom-Record:` lines come along, and a reader uses their records when no link leads anywhere:
+`Wisdom-Record:` lines come along, and a reader uses their records when no link leads to a record:
 history from before links, or a repository without the CI job. To have GitHub copy them, set
 the default squash message to "Pull request title and commit details" (repository Settings >
 General > Pull Requests). Wisdom adds no warning line to each message: git strips lines starting
@@ -589,6 +595,9 @@ came from, the patch-id step compares it with every record, so then every record
   that cannot be paired, a change recorded twice (two records with one patch-id), and commits made
   on GitHub itself stay unlinked, and say so. Links are not signed yet: a reader checks each against
   the content (patch-id, the record's own commit), not who wrote it.
+- The records from before describe the commits as they were then: Wisdom does not work out which of
+  their lines are still in the rewritten commit. A step of an interactive rebase that git made and
+  replaced on the way is listed too, as not recorded: it looks the same as a commit written by hand.
 - `relink` asks only GitHub. On GitLab or elsewhere it links by patch-id only.
 - The background job and `pre-push` read the recordings with their own connection to the
   database; a change the daemon has not yet seen when the commit is made is "not recorded".

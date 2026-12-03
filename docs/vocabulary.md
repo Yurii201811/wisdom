@@ -117,6 +117,7 @@ same commit at the same version gives the same text. It is implemented in
 | `no record of this commit is here: not pushed, or made without Wisdom (wisdom team fetch)` | Under `── from:`, a commit the link names whose record is not in this clone. |
 | `its change differs from the commit it came from (edited in the rewrite)` | A link from one commit to one whose patch-id is not the old one's: the rewrite changed what the commit does (an amend that changed files, a cleanup that removed one). |
 | `amended, git reported the rewrite, from <commit>` and `the record from before: wisdom glance --commit <commit>` | A commit with its own record and a link: where it came from, and the request that reads that record. |
+| `its own record does not explain all of it; the records from before follow, as the work was then` | After the line above, when some piece has no recorded step (a teammate rewrote the commit): the records its link leads to follow, each under `── from: <commit>`. They describe the older commits, whose lines may have changed since. |
 | `read Wisdom · N calls · C characters returned, about T tokens` | In a session's glance: how much this session read from Wisdom. Tokens are estimated at four characters each. |
 
 How a piece is matched: each recorded change stores a hash of the whole file before and

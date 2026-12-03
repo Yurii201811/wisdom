@@ -8,14 +8,15 @@
  * snapshot proves: the guide check and each step's hashes are re-run through `Evidence`,
  * never taken from what a record says it found (design policy 5.20-5.23).
  *
- * Reader order, as everywhere (policy 5.13): own record, then links, then Wisdom-Record lines.
+ * Reader order, as everywhere (policy 5.13): own record, and links where it leaves
+ * something unexplained, then Wisdom-Record lines.
  */
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { catFiles, git, listRefs, POLICY_FILE, recordRefs, refSafe } from '../team/gitrefs.js';
-import { loadLinks, type CommitLink, type LinkBasis, type LinkHow } from '../team/links.js';
-import { agentWork, type CommitRecord, type RecordStep } from '../team/commits.js';
+import { addedTo, followWith, loadLinks, type CommitLink, type LinkBasis, type LinkHow } from '../team/links.js';
+import { agentWork, explainsAll, type CommitRecord, type RecordStep } from '../team/commits.js';
 import { problemSummary } from '../team/plain.js';
 import { CONTRACT_VERSION, sessionPath } from './contract.js';
 import type * as C from './contract.js';
@@ -178,13 +179,17 @@ export function buildData(input: BuildInput): Map<string, unknown> {
     let records: CommitRecord[] = [];
     let found: C.Commit['found'];
 
-    if (own) {
-      records = [own];
+    // Its own record ends the search only when it explains the whole commit (links.ts): what its
+    // links add is shown with it, or instead of it when it has no step of its own.
+    const reached = own && explainsAll(own) ? [] : followWith(sha, from => byCommit.get(from), linkOf) ?? [];
+    const added = own ? addedTo(own, reached) : reached;
+    if (own && (own.steps.length || !added.length)) {
+      records = [own, ...added.flatMap(item => item.record ? [item.record] : [])];
+      for (const item of added) if (!item.record) reasons.push({ code: 'record-missing', commit: item.commit, detail: 'no record of a commit it came from' });
       found = { by: 'record', ...(own.recordId ? { recordId: own.recordId } : {}), ...(origin ? { link: origin } : {}) };
     } else if (link) {
-      const reached = follow(sha);
-      records = reached.flatMap(item => item.record ? [item.record] : []);
-      for (const item of reached) if (!item.record) reasons.push({ code: 'record-missing', commit: item.commit, detail: 'no record of a commit it came from' });
+      records = added.flatMap(item => item.record ? [item.record] : []);
+      for (const item of added) if (!item.record) reasons.push({ code: 'record-missing', commit: item.commit, detail: 'no record of a commit it came from' });
       found = { by: 'link', link: origin, ...(records.length ? {} : { cause: 'no record of the commits it came from is here' }) };
     } else {
       const ids = recordLines(info.body);
@@ -265,25 +270,6 @@ export function buildData(input: BuildInput): Map<string, unknown> {
     };
     commits.set(sha, commit);
     return commit;
-  };
-
-  /** A commit's links followed down to records, as links.ts does, from the records read above. */
-  const follow = (sha: string): { commit: string; record?: CommitRecord }[] => {
-    const out: { commit: string; record?: CommitRecord }[] = [];
-    const seen = new Set([sha]);
-    const walk = (link: CommitLink, left: number) => {
-      for (const from of link.from) {
-        if (seen.has(from)) continue;
-        seen.add(from);
-        const record = byCommit.get(from);
-        if (record) { out.push({ commit: from, record }); continue; }
-        const next = left > 0 ? linkOf(from) : undefined;
-        if (next) walk(next, left - 1); else out.push({ commit: from });
-      }
-    };
-    const top = linkOf(sha);
-    if (top) walk(top, 20);
-    return out;
   };
 
   const summary = (commit: C.Commit): C.CommitSummary => ({ sha: commit.sha, subject: commit.subject, author: commit.author,

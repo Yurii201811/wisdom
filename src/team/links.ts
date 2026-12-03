@@ -1,5 +1,5 @@
 import { catFiles, commitFiles, FETCHED_LINKS, listRefs, readFile, recordText, resolve, setRef } from './gitrefs.js';
-import type { CommitRecord } from './commits.js';
+import { explainsAll, type CommitRecord } from './commits.js';
 
 /** Commit links: how a commit that git or GitHub rewrote finds the records of the commits it
  * came from. An amend, a rebase, a squash or rebase merge on GitHub, a history cleanup: each
@@ -115,27 +115,53 @@ export interface Linked {
 
 /** Follow a commit's links down to records. Undefined when the commit has no link. A commit
  * that was itself rewritten earlier (amended, then squashed) has a link of its own, followed
- * the same way. Each commit is visited once, so a loop of links ends. */
+ * the same way. A record that leaves something unexplained does not end the way: a partial one
+ * is kept and its commit's link followed too; one with no steps gives way to records with steps
+ * its link leads to, and stands when there are none. Each commit is visited once, so a loop of
+ * links ends. */
 export function followLinks(cwd: string, commit: string, depth = 20): Linked[] | undefined {
-  const top = readLink(cwd, commit);
+  return followWith(commit, sha => {
+    const text = recordText(cwd, sha);
+    try { return text ? JSON.parse(text) as CommitRecord : undefined; } catch { return undefined; }
+  }, sha => readLink(cwd, sha), depth);
+}
+
+/** followLinks, with records and links read by the caller (the Commits builder has them all). */
+export function followWith(commit: string, recordOf: (sha: string) => CommitRecord | undefined,
+  linkOf: (sha: string) => CommitLink | undefined, depth = 20): Linked[] | undefined {
+  const top = linkOf(commit);
   if (!top) return undefined;
-  const found: Linked[] = [];
   const seen = new Set([commit]);
-  const walk = (link: CommitLink, via: CommitLink[], left: number) => {
+  const walk = (link: CommitLink, via: CommitLink[], left: number): Linked[] => {
+    const found: Linked[] = [];
+    const path = [...via, link];
     for (const from of link.from) {
       if (seen.has(from)) continue;
       seen.add(from);
-      const text = recordText(cwd, from);
-      let record: CommitRecord | undefined;
-      try { record = text ? JSON.parse(text) as CommitRecord : undefined; } catch { record = undefined; }
-      if (record) { found.push({ commit: from, record, via: [...via, link] }); continue; }
-      const next = left > 0 ? readLink(cwd, from) : undefined;
-      if (next) walk(next, [...via, link], left - 1);
-      else found.push({ commit: from, via: [...via, link] });
+      const record = recordOf(from);
+      const next = left > 0 && !(record && explainsAll(record)) ? linkOf(from) : undefined;
+      const earlier = next ? walk(next, path, left - 1) : [];
+      if (!record) { found.push(...(next ? earlier : [{ commit: from, via: path }])); continue; }
+      const work = earlier.some(item => item.record?.steps.length);
+      if (record.steps.length || !work) found.push({ commit: from, record, via: path });
+      // With no work among them, the earlier records add nothing to this one; one that is not
+      // here might, so it is still named.
+      found.push(...(work ? earlier : earlier.filter(item => !item.record)));
     }
+    return found;
   };
-  walk(top, [], depth);
-  return found;
+  return walk(top, [], depth);
+}
+
+/** What a commit's links add to its own record: the commits they lead to, less those whose every
+ * step the own record already has (an amend by the person who recorded the work). None when no
+ * record among them has a step of its own to add. */
+export function addedTo(own: CommitRecord, linked: Linked[]): Linked[] {
+  const key = (step: CommitRecord['steps'][number]) => JSON.stringify([step.session, step.position, step.before, step.after]);
+  const has = new Set(own.steps.map(key));
+  const covered = (item: Linked) => !!item.record?.steps.length && item.record.steps.every(step => has.has(key(step)));
+  const left = linked.filter(item => !covered(item));
+  return left.some(item => item.record?.steps.length) ? left : [];
 }
 
 /** How a link came about, in plain words. */
