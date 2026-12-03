@@ -1,4 +1,4 @@
-import { catFiles, commitFiles, FETCHED_LINKS, listRefs, readFile, recordText, resolve, setRef } from './gitrefs.js';
+import { catFiles, commitFiles, FETCHED_LINKS, listRefs, readFile, recordIds, recordsWithIds, recordText, resolve, setRef } from './gitrefs.js';
 import { explainsAll, type CommitRecord } from './commits.js';
 
 /** Commit links: how a commit that git or GitHub rewrote finds the records of the commits it
@@ -162,6 +162,39 @@ export function addedTo(own: CommitRecord, linked: Linked[]): Linked[] {
   const covered = (item: Linked) => !!item.record?.steps.length && item.record.steps.every(step => has.has(key(step)));
   const left = linked.filter(item => !covered(item));
   return left.some(item => item.record?.steps.length) ? left : [];
+}
+
+/** Every commit a commit's links name, however many links deep, whatever records they have. */
+export function cameFrom(commit: string, linkOf: (sha: string) => CommitLink | undefined): Set<string> {
+  const found = new Set<string>();
+  const todo = [commit];
+  for (let sha = todo.pop(); sha; sha = todo.pop()) {
+    for (const from of linkOf(sha)?.from ?? []) if (from !== commit && !found.has(from)) { found.add(from); todo.push(from); }
+  }
+  return found;
+}
+
+/** Records found by one Wisdom-Record ID can be a commit's and, after a rebase kept its line, the
+ * rewritten commit's. The older one is left out when the newer one stands for it: it explains its
+ * whole commit, or has every step of the older one. */
+export function withoutRewritten(records: CommitRecord[], linkOf: (sha: string) => CommitLink | undefined): CommitRecord[] {
+  if (records.length < 2) return records;
+  const origins = new Map(records.map(record => [record, cameFrom(record.commit.sha, linkOf)]));
+  return records.filter(older => !records.some(newer => newer !== older && origins.get(newer)!.has(older.commit.sha)
+    && !origins.get(older)!.has(newer.commit.sha)
+    && (explainsAll(newer) || !addedTo(newer, [{ commit: older.commit.sha, record: older, via: [] }]).length)));
+}
+
+/** The records a commit's message names through its Wisdom-Record lines, besides its own, and
+ * besides those of commits its links already say it came from. */
+export function carriedRecords(cwd: string, commit: string, own: CommitRecord | undefined): CommitRecord[] {
+  const ids = recordIds(cwd, commit).filter(id => id !== own?.recordId);
+  if (!ids.length) return [];
+  const linkOf = (sha: string) => readLink(cwd, sha);
+  const origins = cameFrom(commit, linkOf);
+  const records = recordsWithIds(cwd, ids).filter(found => found.commit !== commit && !origins.has(found.commit))
+    .map(found => JSON.parse(found.text) as CommitRecord);
+  return withoutRewritten(records, linkOf);
 }
 
 /** How a link came about, in plain words. */

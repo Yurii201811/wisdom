@@ -11,7 +11,7 @@ import { startDaemon } from '../src/service/daemon.js';
 import { call } from '../src/service/client.js';
 import { explainsAll, readCommit, type CommitRecord, type RecordFile } from '../src/team/commits.js';
 import { commitFiles, FETCHED_LINKS, patchId, readFile, recordRef, recordText, setRef, writePolicy, readPolicy } from '../src/team/gitrefs.js';
-import { followLinks, linkRef, ownLink, pairCommits, parseCommitMap, parseRewrites, readLink, writeLink, type CommitLink } from '../src/team/links.js';
+import { carriedRecords, followLinks, linkRef, ownLink, pairCommits, parseCommitMap, parseRewrites, readLink, writeLink, type CommitLink } from '../src/team/links.js';
 import { installHooks, queueLinks, readOutbox, sendQueuedLinks } from '../src/team/githooks.js';
 import { prCheck, pushLinks } from '../src/team/team.js';
 import { relink, setSync, syncOn, syncSpecs, workflowText, writeWorkflow, workflowFile } from '../src/team/relink.js';
@@ -407,6 +407,70 @@ test('push: a new guide for a commit a teammate rewrote reaches the remote from 
     assert.equal(prCheck(bob.dir, `${s}~1..${s}`).ok, true, prCheck(bob.dir, `${s}~1..${s}`).text);
     assert.doesNotMatch(remoteRefs(origin), new RegExp(`records/${other}`), 'no link leads to it: it does not go');
   } finally { await daemon.close(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('Wisdom-Record lines, with the hook git itself runs: a rebase keeps its line, a squash its lines, a cherry-pick gets its own; in a linked worktree too', { skip: !hasGit }, () => {
+  const root = tempRoot('links-lines');
+  try {
+    const me = teamRepo(root, bare(root));
+    fs.mkdirSync(me.data, { recursive: true }); fs.writeFileSync(path.join(me.data, 'wisdom.json'), '{}');
+    installHooks(me.dir, me.data);
+    const lines = (rev = 'HEAD') => [...me.git('log', '-1', '--format=%B', rev).matchAll(/^Wisdom-Record: (r-\w+)$/gm)].map(match => match[1]);
+    const rebase = (todo: string, ...args: string[]) => {
+      const editor = path.join(root, 'todo.cjs');
+      fs.writeFileSync(editor, `const fs=require('fs'),f=process.argv[2];let n=0;fs.writeFileSync(f,fs.readFileSync(f,'utf8').replace(/^pick/gm,m=>n++?'${todo}':m));`);
+      const slash = (file: string) => file.split(path.sep).join('/');
+      execFileSync('git', ['rebase', '-q', ...args], { cwd: me.dir, stdio: 'pipe', env: { ...process.env, GIT_EDITOR: 'true', GIT_SEQUENCE_EDITOR: `"${slash(process.execPath)}" "${slash(editor)}"` } });
+    };
+    me.git('checkout', '-q', '-b', 'work');
+    edit(me, 'a1.ts', () => 'a\n', 'a'); const a = lines();
+    edit(me, 'b1.ts', () => 'b\n', 'b'); const b = lines();
+    assert.deepEqual([a.length, b.length], [1, 1]);
+    me.git('checkout', '-q', 'main'); edit(me, 'm1.ts', () => 'm\n', 'main moves'); me.git('checkout', '-q', 'work');
+    me.git('rebase', '-q', 'main');
+    assert.deepEqual([lines('HEAD~1'), lines()], [a, b], 'a rebase');
+    fs.writeFileSync(path.join(me.dir, 'b1.ts'), 'b, fixed\n'); me.git('commit', '-q', '-a', '--fixup', 'HEAD');
+    rebase('pick', '-i', '--autosquash', 'main');
+    assert.deepEqual([lines('HEAD~1'), lines()], [a, b], 'an autosquash');
+    const tip = me.git('rev-parse', 'HEAD');
+    rebase('squash', '-i', 'main');
+    assert.deepEqual(lines(), [...a, ...b], 'a squash');
+    me.git('checkout', '-q', '-b', 'picked', 'main');
+    me.git('cherry-pick', tip + '~1');
+    assert.equal(lines().length, 2); assert.equal(lines()[0], a[0]); assert.notEqual(lines()[1], a[0]);
+
+    const tree = path.join(root, 'tree');
+    me.git('worktree', 'add', '-q', '-b', 'inTree', tree, tip);
+    edit(me, 'm2.ts', () => 'm2\n', 'picked moves');
+    execFileSync('git', ['rebase', '-q', 'picked~1'], { cwd: tree, stdio: 'pipe' });
+    execFileSync('git', ['rebase', '-q', '--force-rebase', 'main'], { cwd: tree, stdio: 'pipe' });
+    assert.deepEqual(lines('inTree'), b, 'a rebase in a linked worktree');
+  } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
+});
+
+test('records the message lines name: not those the links already lead to, and of two sharing an ID not the rewritten one, unless the newer does not stand for it', { skip: !hasGit }, () => {
+  const root = tempRoot('links-carried');
+  try {
+    const me = teamRepo(root, bare(root));
+    const [a, a2, b, squash] = ['a', 'a2', 'b'].map(name => edit(me, `${name}.ts`, () => `${name}\n`, name))
+      .concat(edit(me, 's.ts', () => 's\n', 'squash\n\nWisdom-Record: r-aaaaaaaaaaaa\nWisdom-Record: r-bbbbbbbbbbbb'));
+    const own = keepRecord(me.dir, squash, { ...work(1, 1), recordId: 'r-bbbbbbbbbbbb' });
+    const keep = (explained: number) => {
+      keepRecord(me.dir, a, { ...work(1, 1), recordId: 'r-aaaaaaaaaaaa' });
+      keepRecord(me.dir, a2, { ...work(1, explained), recordId: 'r-aaaaaaaaaaaa' });
+      keepRecord(me.dir, b, { ...work(1, 1), recordId: 'r-bbbbbbbbbbbb' });
+    };
+    const found = (record?: CommitRecord) => carriedRecords(me.dir, squash, record).map(r => r.commit.sha).sort();
+    writeLink(me.dir, { writer: 'w', commit: a2, from: [a], how: 'rebase', basis: 'git' });
+    keep(1);
+    assert.deepEqual(found(), [a2, b].sort(), 'a, rebased to a2 with the same line, is there once');
+    keep(0);
+    assert.deepEqual(found(), [a, a2, b].sort(), 'an empty record of a2 does not hide a');
+    assert.deepEqual(found(own), [a, a2].sort(), 'its own ID is not looked up');
+    writeLink(me.dir, { writer: 'w', commit: squash, from: [a2, b], how: 'rebase', basis: 'git' });
+    assert.deepEqual(found(own), [], 'the link says it came from them: nothing is repeated');
+    assert.equal(prCheck(me.dir, `${squash}~1..${squash}`).text.includes('Wisdom-Record lines'), false);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 // ---------- git's own hook ----------

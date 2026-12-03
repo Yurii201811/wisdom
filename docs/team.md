@@ -150,7 +150,7 @@ you push it: a plain guide is [final once pushed](#a-pushed-guide-is-final) too.
 
 | Hook | What it does | Can it stop git? |
 | --- | --- | --- |
-| `prepare-commit-msg` | Adds `Wisdom-Record: r-…` to the message. An amend keeps its line; a merge gets none. | No |
+| `prepare-commit-msg` | Adds `Wisdom-Record: r-…` to the message. An amend or a rebase keeps the line it has (a squash: the lines git combined); a cherry-pick gets one of its own; a merge gets none. | No |
 | `post-commit` | Starts the background job that keeps the record and has the guide written, detached so it outlives the agent's shell and session. Starts again any earlier job that died, and any links still waiting to be sent. git runs it for each commit a rebase replays too, so a rebased commit gets a record of its own as well as its link. | No |
 | `post-rewrite` | After an amend or a rebase, keeps a link from each new commit to the commits it came from, exactly as git reports them (a fixup or squash: several). One line per run in `.wisdom/jobs.log`. | No |
 | `pre-push` | Keeps the record and guide of any commit whose job died, waits for jobs still running (up to five minutes), writes missing guides, pushes links, then sessions, then records, with `--no-verify`. Links it could not send stay here and are retried in the background (30 s, 2 min, 10 min), then at the next commit and push; `wisdom doctor` shows them waiting. | No |
@@ -487,7 +487,7 @@ jobs:
     uses: wisdomlayer/wisdom/.github/workflows/wisdom.yml@v1
     with:
       main: "main"
-      wisdom-version: "0.6.1"
+      wisdom-version: "0.6.2"
       commits: true
       vercel-org-id: "team_..."
       vercel-project-id: "prj_..."
@@ -514,7 +514,7 @@ jobs:
         with: { fetch-depth: 0 }
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
-      - run: npm install -g @oqura/wisdom@0.6.1
+      - run: npm install -g @oqura/wisdom@0.6.2
       - run: wisdom check --range origin/${{ github.base_ref }}..HEAD
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -546,7 +546,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
       # Pinned: npm's latest may be an older Wisdom without relink. Update it with the team's.
-      - run: npm install -g @oqura/wisdom@0.6.1
+      - run: npm install -g @oqura/wisdom@0.6.2
       - run: wisdom team relink --range "${{ github.event.before }}..${{ github.sha }}"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
