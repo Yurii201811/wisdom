@@ -3,6 +3,7 @@ import { applyPatch, diffArrays, parsePatch, reversePatch, structuredPatch } fro
 import { hash } from '../storage/ledger.js';
 import { EvidenceReader } from '../storage/evidence.js';
 import { scope } from '../record/workspace.js';
+import { adapter } from '../harnesses/index.js';
 import { git, gitText, listRefs, readFile, recordRef } from './gitrefs.js';
 import type { LedgerRecord } from '../core/schema.js';
 import type { SessionStore } from '../storage/store.js';
@@ -39,6 +40,20 @@ export interface FileWork {
   /** Index by index with `chain`: the same edit seen during tool calls of other sessions, when
    * the recording cannot tell which of them made it. Each is listed too. */
   also?: LedgerRecord[][];
+  /** Indexes into `chain`: steps that only put back content the file already had, or only
+   * changed its line endings. The lines stay credited to the steps that wrote them. */
+  restored?: number[];
+}
+
+/** Was this change made by an edit tool, whose input is the change itself? Such a call wrote the
+ * lines, even lines the file had before. Any other step (a command, a change outside every call)
+ * that brings earlier content back, as `git stash pop` does, restored it. */
+function typed(store: SessionStore, change: LedgerRecord): boolean {
+  if (!change.parentId) return false;
+  const call = store.database.records('capture_id=? AND id=?', [change.captureId, change.parentId])[0];
+  const harness = store.database.manifests().find(m => m.captureId === change.captureId)?.harness;
+  if (!call?.toolName || !harness) return false;
+  try { return adapter(harness).toolView(call.toolName) === 'patch'; } catch { return false; }
 }
 
 /** Does the tool call a change was seen during name this file, or hold a line the change added,
@@ -94,6 +109,8 @@ function text(bytes: Buffer | undefined): string | null {
 }
 
 const lines = (value: string) => value ? value.split(/(?<=\n)/) : [];
+/** The text with every line ending as LF: git rewrites endings (core.autocrlf) without anyone changing a line. */
+const sameEnds = (value: string) => value.replaceAll('\r\n', '\n');
 
 export function readCommit(project: string, ref: string): CommitInfo {
   if (ref.startsWith('-')) throw new Error(`"${ref}" is not a commit.`);
@@ -118,13 +135,15 @@ export function readCommit(project: string, ref: string): CommitInfo {
  * file or the added text (its own input says so), then the earliest. When that still leaves
  * sightings in other sessions (none named it, or several did), they are kept in `also`, index
  * by index with `chain`, so the record lists every session rather than guessing one.
+ *
+ * `again`: `to` is itself one of `froms`, and the round trip that led back to it is wanted.
  */
 export function chainOf(changes: LedgerRecord[], froms: (string | null)[], to: string | null,
-  named?: (change: LedgerRecord) => boolean): { chain: LedgerRecord[]; complete: boolean; also?: LedgerRecord[][] } {
+  named?: (change: LedgerRecord) => boolean, again = false): { chain: LedgerRecord[]; complete: boolean; also?: LedgerRecord[][] } {
   const chain: LedgerRecord[] = [];
   const also: LedgerRecord[][] = [];
   const done = (complete: boolean) => also.some(list => list.length) ? { chain, complete, also } : { chain, complete };
-  if (froms.includes(to)) return done(true);
+  if (!again && froms.includes(to)) return done(true);
   let target = to;
   let bound = changes.length;
   while (bound > 0) {
@@ -154,21 +173,41 @@ export function chainOf(changes: LedgerRecord[], froms: (string | null)[], to: s
   return done(false);
 }
 
-/** Each line of the committed file, and of the base, tied to the step that wrote or removed
- * it. Texts are rebuilt backwards from the committed file by undoing each recorded patch. */
-function blame(chain: LedgerRecord[], patches: string[], committed: string) {
+/** The file's text before the first step and after each one, rebuilt backwards from the
+ * committed file by undoing each recorded patch; undefined when a patch does not undo. */
+function textsOf(patches: string[], committed: string): string[] | undefined {
   const states = [committed];
-  for (let k = chain.length - 1; k >= 0; k--) {
+  for (let k = patches.length - 1; k >= 0; k--) {
     const [patch] = parsePatch(patches[k]);
     const before = applyPatch(states[0], reversePatch(patch));
     if (before === false) return undefined;
     states.unshift(before);
   }
+  return states;
+}
+
+/** For each step, the earlier state it only put back (an index into `states`), if any. A step
+ * that changes nothing but line endings puts back the state right before it. */
+function restores(states: string[], isTyped: (k: number) => boolean): (number | undefined)[] {
+  return states.slice(1).map((state, k) => {
+    if (state === states[k]) return k;
+    for (let j = k; j >= 0; j--) if (state === states[j]) return isTyped(k) ? undefined : j;
+    return undefined;
+  });
+}
+
+/** Each line of the committed file, and of the base, tied to the step that wrote or removed
+ * it. A step that only put back an earlier state (`back`) leaves every line as that state had it. */
+function blame(states: string[], back: (number | undefined)[]) {
   let origin: (number | 'base')[] = lines(states[0]).map(() => 'base' as const);
   // The base line each current line came from, so a base line's removal can be found.
   let baseIndex: (number | undefined)[] = origin.map((_, i) => i);
-  const removedBy = new Map<number, number>();
-  for (let k = 0; k < chain.length; k++) {
+  let removedBy = new Map<number, number>();
+  const kept = [{ origin, baseIndex, removedBy }];
+  for (let k = 0; k + 1 < states.length; k++) {
+    const to = back[k];
+    if (to !== undefined) { ({ origin, baseIndex, removedBy } = kept[to]); kept.push(kept[to]); continue; }
+    removedBy = new Map(removedBy);
     const next: typeof origin = [], nextBase: typeof baseIndex = [];
     let at = 0;
     for (const part of diffArrays(lines(states[k]), lines(states[k + 1]))) {
@@ -180,8 +219,9 @@ function blame(chain: LedgerRecord[], patches: string[], committed: string) {
       at += count;
     }
     origin = next; baseIndex = nextBase;
+    kept.push({ origin, baseIndex, removedBy });
   }
-  return { base: states[0], origin, removedBy };
+  return { origin, removedBy };
 }
 
 function excluded(file: string, excludedPaths: string[]): boolean {
@@ -228,7 +268,10 @@ export function workFor(store: SessionStore, version: number, project: string, t
     const after = afters[pick];
     // The parent in the form the chain starts from, else in the same form as the commit.
     const start = complete ? chain[0]?.beforeHash ?? (after ? hash(after) : null) : undefined;
-    const before = befores.find(bytes => hash(bytes) === start) ?? befores[Math.min(pick, befores.length - 1)];
+    let before = befores.find(bytes => hash(bytes) === start) ?? befores[Math.min(pick, befores.length - 1)];
+    // The same lines in the commit's own form, so endings git rewrote are not shown as changes.
+    const alike = befores[Math.min(pick, befores.length - 1)];
+    if (alike !== before && sameEnds(text(alike) ?? '') === sameEnds(text(before) ?? '')) before = alike;
     const beforeText = text(before), afterText = text(after);
     if (beforeText !== null && afterText !== null) {
       const diff = structuredPatch('a', 'b', beforeText, afterText, '', '', { context: 0 });
@@ -241,16 +284,55 @@ export function workFor(store: SessionStore, version: number, project: string, t
     if (also) work.also = also;
     if (work.note === 'binary' || !chain.length) continue;
 
-    const patches: string[] = [];
-    for (const step of chain) {
-      let patch: string | undefined;
-      try { patch = reader.read(step, 'patch'); } catch { patch = undefined; }
-      if (patch === undefined) break;
-      patches.push(patch);
+    const patchesOf = (steps: LedgerRecord[]): string[] | undefined => {
+      const patches: string[] = [];
+      for (const step of steps) {
+        let patch: string | undefined;
+        try { patch = reader.read(step, 'patch'); } catch { patch = undefined; }
+        if (patch === undefined) return undefined;
+        patches.push(patch);
+      }
+      return patches;
+    };
+    const patches = patchesOf(chain);
+    if (!patches) { work.lineGap = 'a recorded patch is missing, so lines are matched by file only'; continue; }
+    let exact = textsOf(patches, afterText!);
+    if (!exact) { work.lineGap = 'the recorded patches do not rebuild the file, so lines are matched by file only'; continue; }
+    let states = exact.map(sameEnds);
+    const isTyped = new Map<string, boolean>();
+    const typedStep = (k: number) => {
+      const step = work.chain[k];
+      return isTyped.get(step.id) ?? isTyped.set(step.id, typed(store, step)).get(step.id)!;
+    };
+    // The chain starts where the file last equalled the parent. When a step in it put back work
+    // from before that (a stash taken out in one call and popped in a later one), the round trip
+    // belongs to the chain: without it the steps that wrote the lines would be lost.
+    let since: number | undefined;
+    while (complete && work.chain.some((_, k) => !typedStep(k))) {
+      // Neighbouring sightings of the first step are that same step, as in chainOf.
+      const start = work.chain[0];
+      let bound = changes.indexOf(start);
+      while (bound > 0 && (changes[bound - 1].beforeHash ?? null) === (start.beforeHash ?? null) && (changes[bound - 1].afterHash ?? null) === (start.afterHash ?? null)) bound--;
+      // Not before the file's last commit: that work is in an earlier commit, or was taken back by one.
+      since ??= lastCommitted(project, target.parent, file) + SLACK_MS;
+      const earlier = changes.slice(0, bound).filter(r => Date.parse(r.observedAt) > since!);
+      const trip = chainOf(earlier, fromHashes, start.beforeHash ?? null, named, true);
+      if (!trip.complete || !trip.chain.length) break;
+      const all = [...trip.chain, ...work.chain];
+      const allPatches = patchesOf(all);
+      const longer = allPatches && textsOf(allPatches, afterText!);
+      if (!longer) break;
+      const ends = longer.map(sameEnds);
+      const at = trip.chain.length;
+      const inside = new Set(ends.slice(1, at).filter(state => state !== ends[0]));
+      if (!work.chain.some((_, k) => !typedStep(k) && inside.has(ends[at + k + 1]))) break;
+      if (work.also || trip.also) work.also = [...trip.also ?? trip.chain.map(() => []), ...work.also ?? work.chain.map(() => [])];
+      work.chain = all; exact = longer; states = ends;
     }
-    if (patches.length < chain.length) { work.lineGap = 'a recorded patch is missing, so lines are matched by file only'; continue; }
-    const traced = blame(chain, patches, afterText!);
-    if (!traced) { work.lineGap = 'the recorded patches do not rebuild the file, so lines are matched by file only'; continue; }
+    const back = restores(states, typedStep);
+    const traced = blame(states, back);
+    // With endings counted: for a commit that really changes them.
+    let strict: ReturnType<typeof blame> | undefined;
 
     work.pieces = [];
     for (const hunk of structuredPatch('a', 'b', beforeText!, afterText!, '', '', { context: 0 }).hunks) {
@@ -269,14 +351,28 @@ export function workFor(store: SessionStore, version: number, project: string, t
         const step = complete ? traced.removedBy.get(oldFrom + n) : undefined;
         if (step !== undefined) steps.add(step); else if (!complete) unexplained++;
       }
+      if (!steps.size && !unexplained) {
+        strict ??= blame(exact, exact.slice(1).map(() => undefined));
+        for (let n = 0; n < hunk.newLines; n++) { const origin = strict.origin[newFrom + n]; if (typeof origin === 'number') steps.add(origin); }
+        for (let n = 0; n < hunk.oldLines; n++) { const step = complete ? strict.removedBy.get(oldFrom + n) : undefined; if (step !== undefined) steps.add(step); }
+      }
       const byFile = !steps.size && !unexplained;
       // Git's numbering, so the header matches `git show`: an empty range names the line before it.
       const range = (start: number, count: number) => `${count ? start : start - 1},${count}`;
       work.pieces.push({ header: `@@ -${range(hunk.oldStart, hunk.oldLines)} +${range(hunk.newStart, hunk.newLines)} @@`,
-        steps: byFile ? chain.map((_, k) => k) : [...steps].sort((a, b) => a - b), unexplained, byFile: byFile || undefined });
+        steps: byFile ? work.chain.map((_, k) => k) : [...steps].sort((a, b) => a - b), unexplained, byFile: byFile || undefined });
     }
+    const cited = new Set(work.pieces.flatMap(piece => piece.steps));
+    const restored = back.flatMap((to, k) => to !== undefined && !cited.has(k) ? [k] : []);
+    if (restored.length) work.restored = restored;
   }
   return files;
+}
+
+/** When the file was last changed by a commit at or before `rev`; 0 when none did. */
+function lastCommitted(project: string, rev: string | undefined, file: string): number {
+  if (!rev) return 0;
+  try { return Date.parse(gitText(project, ['log', '-1', '--format=%cI', rev, '--', file])) || 0; } catch { return 0; }
 }
 
 /** The project a data folder belongs to: `.wisdom/` sits in it. */
@@ -297,6 +393,9 @@ export interface RecordFile {
   /** Indexes into `steps`: the file's chain, oldest first. */
   chain: number[];
   pieces?: RecordPiece[];
+  /** Indexes into `steps`: steps that only put content back or changed line endings, so no piece
+   * cites them. Absent when there are none, and on records kept before 0.6.2. */
+  restored?: number[];
 }
 export interface RecordSession { id: string; harness: string; recorder?: string; positions: string[];
   /** The session's turns inside the record's window, first and last (t4–t9 is [4, 9]): what the
@@ -399,7 +498,8 @@ export function toRecord(files: FileWork[], position: (record: LedgerRecord) => 
     return { path: file.path, operation: file.operation, note: file.note, added: file.added, removed: file.removed, complete: file.complete,
       lineGap: file.lineGap, chain: withAlso,
       pieces: file.pieces?.map(piece => ({ header: piece.header,
-        steps: [...new Set(piece.steps.flatMap(k => [chain[k], ...(file.also?.[k] ?? []).map(step)]))], unexplained: piece.unexplained, byFile: piece.byFile })) };
+        steps: [...new Set(piece.steps.flatMap(k => [chain[k], ...(file.also?.[k] ?? []).map(step)]))], unexplained: piece.unexplained, byFile: piece.byFile })),
+      restored: file.restored?.map(k => chain[k]) };
   });
   return { kind: 'wisdom-commit-record', version: 1, ...base, steps, files: recordFiles, sessions: [...sessions.values()] };
 }
