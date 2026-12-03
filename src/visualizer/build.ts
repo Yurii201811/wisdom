@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { catFiles, git, listRefs, POLICY_FILE, recordRefs, refSafe } from '../team/gitrefs.js';
-import { addedTo, followWith, loadLinks, type CommitLink, type LinkBasis, type LinkHow } from '../team/links.js';
+import { addedTo, followWith, loadLinks, withoutRewritten, type CommitLink, type LinkBasis, type LinkHow } from '../team/links.js';
 import { agentWork, explainsAll, type CommitRecord, type RecordStep } from '../team/commits.js';
 import { problemSummary } from '../team/plain.js';
 import { CONTRACT_VERSION, sessionPath } from './contract.js';
@@ -122,7 +122,7 @@ export function buildData(input: BuildInput): Map<string, unknown> {
   // Every record in the snapshot, by commit and by its Wisdom-Record ID. A record that names
   // another commit than the one it is kept under is not shown, as `glance --commit` does.
   // All read in one git process each: records, then links.
-  const byCommit = new Map<string, CommitRecord>(), byId = new Map<string, CommitRecord>();
+  const byCommit = new Map<string, CommitRecord>(), byId = new Map<string, CommitRecord[]>();
   const kept = [...recordRefs(project)];
   const recordBytes = catFiles(project, kept.map(([, ref]) => `${ref}:record.json`));
   kept.forEach(([commit], k) => {
@@ -130,7 +130,7 @@ export function buildData(input: BuildInput): Map<string, unknown> {
       const record = JSON.parse(recordBytes[k]?.toString('utf8') ?? 'null') as CommitRecord | null;
       if (record?.kind !== 'wisdom-commit-record' || record.commit.sha !== commit) return;
       byCommit.set(commit, record);
-      if (record.recordId) byId.set(record.recordId, record);
+      if (record.recordId) (byId.get(record.recordId) ?? byId.set(record.recordId, []).get(record.recordId)!).push(record);
     } catch { /* an unreadable record is no record */ }
   });
   const links = loadLinks(project);
@@ -193,7 +193,7 @@ export function buildData(input: BuildInput): Map<string, unknown> {
       found = { by: 'link', link: origin, ...(records.length ? {} : { cause: 'no record of the commits it came from is here' }) };
     } else {
       const ids = recordLines(info.body);
-      records = ids.flatMap(id => { const record = byId.get(id); return record && record.commit.sha !== sha ? [record] : []; });
+      records = withoutRewritten([...new Set(ids.flatMap(id => byId.get(id) ?? []))].filter(record => record.commit.sha !== sha), linkOf);
       const absent = ids.filter(id => !byId.has(id));
       for (const id of absent) reasons.push({ code: 'record-missing', detail: `its Wisdom-Record line names ${id}, which is not here` });
       found = records.length ? { by: 'line' } : absent.length ? { by: 'line', cause: 'its Wisdom-Record line names a record that is not here' }
