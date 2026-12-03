@@ -128,7 +128,7 @@ you push it: a plain guide is [final once pushed](#a-pushed-guide-is-final) too.
 | `wisdom team init` | Writes `wisdom-team.yaml` with a new repo ID. An admin commits it. |
 | `wisdom init`, `wisdom connect` | In a team-mode repository, also install the git hooks, and name any team command not trusted here yet. |
 | `wisdom team trust` | Shows the commands `wisdom-team.yaml` runs on this machine (`check`, `guides.command`) and, on a yes, lets them run. See [Trusting the team's commands](#trusting-the-teams-commands). |
-| `wisdom team hooks on\|off` | Installs or removes the four git hooks. |
+| `wisdom team hooks on\|off` | Installs or removes the four git hooks. While any is missing or does not work, [Wisdom asks](#when-the-hooks-are-missing), so off does not last silently. |
 | `wisdom guide model enable\|disable` | Team mode: who writes your guides, a model reading the sessions (on) or Wisdom from the record with no model (off, the default). Local mode: whether a model writes one after each commit (off by default; on installs only `post-commit`). Each commit's job goes by the switch, and by the policy's `guides` writer, as they were at that commit. |
 | `wisdom guide <commit>` | Writes that commit's guide now, in either mode, from its record's window: plain, or by a model with `--model` (or when you enabled it). A plain guide never replaces a model's that passed. `--ignore "<session>: <reason>"` leaves a whole session out (see [Leaving a session out](#leaving-a-session-out)). In team mode it goes with your next push; in local mode it stays on this machine. A guide that passed its check is [final once pushed](#a-pushed-guide-is-final). |
 | `wisdom glance --commit <commit>` | A commit's pieces, the steps that made them, and its guide. |
@@ -168,6 +168,24 @@ was already there is kept as `<name>.pre-wisdom` and runs first; `wisdom team ho
 puts it back. A hooks folder the repository tracks (Husky's `.husky/`) belongs to the
 team, so Wisdom does not write into it and prints the lines to add instead. While the hooks
 are installed, the daemon's own commit watcher stands aside.
+
+### When the hooks are missing
+
+They can be missing without anyone choosing it: the team file came with a `git pull` after you
+set Wisdom up, an update added a hook, or your copy of Wisdom or Node moved. Then your work stays
+on your machine, or part of it is not linked.
+
+- `wisdom doctor`, and Health in Usage, report it as a problem, name each hook and what it costs.
+- Any other `wisdom` command you run in a terminal says so, and once a day asks to set them up.
+  It tells you first that sessions are sent with your pushes, to anyone who can read the
+  repository. The rest of that day it prints one line. A no changes nothing and is not
+  remembered: only when you were last asked is kept (`.wisdom/hooks-asked.json`).
+- An agent's shell, CI, a pipe, `wisdom mcp` and `wisdom daemon` are never asked or told.
+
+Once they are in, your next push also sends the records the daemon kept meanwhile, for the
+commits it reaches. Links of amends and rebases made meanwhile are not made afterwards. A
+person who runs no `wisdom` command is told nothing, and CI cannot tell their commits from
+commits made without Wisdom.
 
 ## What a guide holds
 
