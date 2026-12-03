@@ -487,7 +487,7 @@ jobs:
     uses: wisdomlayer/wisdom/.github/workflows/wisdom.yml@v1
     with:
       main: "main"
-      wisdom-version: "0.6.1"
+      wisdom-version: "0.6.2"
       commits: true
       vercel-org-id: "team_..."
       vercel-project-id: "prj_..."
@@ -514,7 +514,7 @@ jobs:
         with: { fetch-depth: 0 }
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
-      - run: npm install -g @oqura/wisdom@0.6.1
+      - run: npm install -g @oqura/wisdom@0.6.2
       - run: wisdom check --range origin/${{ github.base_ref }}..HEAD
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -546,7 +546,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
       # Pinned: npm's latest may be an older Wisdom without relink. Update it with the team's.
-      - run: npm install -g @oqura/wisdom@0.6.1
+      - run: npm install -g @oqura/wisdom@0.6.2
       - run: wisdom team relink --range "${{ github.event.before }}..${{ github.sha }}"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
