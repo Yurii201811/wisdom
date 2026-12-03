@@ -6,6 +6,7 @@ import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { backups, repair, repairTargets, restore } from '../setup/repair.js';
+import { warmSearch } from '../read/discovery.js';
 import { Captures } from '../record/captures.js';
 import { SharedLibrary, readLedger, readView } from '../share/shared.js';
 import { hookSchema, viewSchema } from '../core/schema.js';
@@ -26,7 +27,8 @@ import { deleteTeamSession, fetchTeam, prune, push } from '../team/team.js';
 // 17: /team; commit records.
 // 18: /guide removed: guides are written by the git hooks.
 // 19: /resolve finds the session that took a handoff.
-export const CAPTURE_API = 19;
+// 20: glance with search, file and since.
+export const CAPTURE_API = 20;
 
 const cli = fileURLToPath(new URL('../cli.js', import.meta.url));
 
@@ -195,7 +197,14 @@ export async function startDaemon(dataDir: string, port = 7434, options: { dashb
   // A daemon nobody can find must not keep the port: close and fail, so the next start can take it.
   try { writeJson(path.join(dataDir, 'daemon.json'), connection); }
   catch (error) { server.close(); captures.shutdown(); captures.database.close(); fs.unlinkSync(lock); throw error; }
-  timer = setInterval(() => { captures.poll(); library.poll(); watcher.poll(); }, 500);
+  // One session a tick: a hook never waits for more than one to be read.
+  let warming = true;
+  timer = setInterval(() => {
+    captures.poll(); library.poll(); watcher.poll();
+    if (!warming) return;
+    try { warming = warmSearch(captures); }
+    catch (error) { warming = false; console.error(`Search could not read every session ahead: ${error instanceof Error ? error.message : error}`); }
+  }, 500);
   // Optional viewer. Started after daemon.json exists, since it reads it to connect.
   if (options.dashboardPort) dashboard = startDashboard(dataDir, options.dashboardPort);
   if (options.commitsPort) commits = startCommits(dataDir, options.commitsPort);
