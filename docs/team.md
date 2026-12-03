@@ -128,7 +128,7 @@ the model back on.
 | `wisdom team trust` | Shows the commands `wisdom-team.yaml` runs on this machine (`check`, `guides.command`) and, on a yes, lets them run. See [Trusting the team's commands](#trusting-the-teams-commands). |
 | `wisdom team hooks on\|off` | Installs or removes the four git hooks. |
 | `wisdom guide on\|off` | Team mode: who writes your guides, a model reading the sessions (on, the default) or Wisdom from the record with no model (off). Local mode: whether a model writes one after each commit (off by default; on installs only `post-commit`). Each commit's job goes by the switch, and by the policy's `guides` writer, as they were at that commit. |
-| `wisdom guide <commit>` | A model writes that commit's guide now, in either mode, from its record's window. In team mode it goes with your next push; in local mode it stays on this machine. |
+| `wisdom guide <commit>` | A model writes that commit's guide now, in either mode, from its record's window. In team mode it goes with your next push; in local mode it stays on this machine. A guide that passed its check is [final once pushed](#a-pushed-guide-is-final). |
 | `wisdom glance --commit <commit>` | A commit's pieces, the steps that made them, and its guide. |
 | `wisdom check --range A..B` | For CI: needs no data folder. Exit code 1 when a commit needs attention. In GitHub Actions, also a check run on the pull request, and the job's summary. |
 | `wisdom team push` | Sends your links, sessions and records now, without a `git push`. |
@@ -167,6 +167,28 @@ puts it back. A hooks folder the repository tracks (Husky's `.husky/`) belongs t
 team, so Wisdom does not write into it and prints the lines to add instead. While the hooks
 are installed, the daemon's own commit watcher stands aside.
 
+## A pushed guide is final
+
+| The commit's guide | Before its push | After its push | CI |
+| --- | --- | --- | --- |
+| By a model, passed its check | can be replaced | final | passes, with a warning: a model can be wrong |
+| Plain, from the record | can be replaced | final | passes, with a warning: it does not say why |
+| Failed its check | can be replaced | can be replaced | fails |
+| None, with agent work | can be written | can be written | fails |
+
+`wisdom guide <commit>` refuses to replace a final guide. Anyone with the commit's sessions
+recorded can write a missing one. A guide carries the git name of the person whose machine wrote
+it, which git does not verify.
+
+Records are fetched beside this clone's own (`refs/wisdom/fetched/records/`), never over them. A
+passing guide on the remote always wins; a guide written here that gives way is named when you
+push. Wisdom cannot stop someone changing the ref with plain git: a clone where Wisdom saw the final
+guide remembers it in `refs/wisdom/final/`, which no fetch or `git pull` writes, keeps it, and its
+next push says the remote's was changed. A clone where Wisdom has not seen it yet has nothing to
+compare with.
+
+Pushing only a guide or a session starts no CI run: re-run the check afterwards.
+
 ## The policy file
 
 ```yaml
@@ -189,7 +211,7 @@ guides:
 | `repoId` | made by `team init` | Names this repository's refs on the remote, so one session repository can serve several. |
 | `remote` | `origin` | Where sessions and records go. |
 | `identity` | `true` | Each pushed session names its recorder's git name and email, labelled "git config": git does not verify it. |
-| `requireGuides` | `true` | The CI check fails a commit with agent work and no guide that passed its check. |
+| `requireGuides` | `true` | The CI check fails a commit with agent work and no guide. A guide that failed its check fails either way. |
 | `retentionDays` | none | `wisdom team prune` removes pushed sessions older than this. |
 | `keepReferenced` | `true` | Prune keeps sessions a pushed record still names. |
 | `check` | none | Your own command, run on each session file before it is pushed, with the file's path last. It may change the file; a non-zero exit stops that session's upload. Wisdom's own filter is basic. Add your rules here. A session held back this way is tried again at each push, which says so in one line with a short cause (refused, could not run here, timed out), never the command's own output. |

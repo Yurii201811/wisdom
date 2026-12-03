@@ -151,6 +151,19 @@ export function setRef(cwd: string, ref: string, sha: string, old?: string): voi
   git(cwd, ['update-ref', ref, sha, ...(old ? [old] : [])]);
 }
 
+/** Many refs in one git process, all or none: `sha` undefined deletes. Each must still be at
+ * `old` (undefined: not there), so a change made meanwhile is never overwritten. */
+export function setRefs(cwd: string, changes: { ref: string; sha?: string; old?: string }[]): void {
+  if (!changes.length) return;
+  const none = '0'.repeat((changes[0].sha ?? changes[0].old ?? '').length || 40);
+  git(cwd, ['update-ref', '--stdin'], { input: changes.map(({ ref, sha, old }) => sha ? `update ${ref} ${sha} ${old ?? none}\n` : `delete ${ref} ${old ?? ''}\n`).join('') });
+}
+
+/** Is `older` reached from `newer` (or the same)? */
+export function isAncestor(cwd: string, older: string, newer: string): boolean {
+  try { git(cwd, ['merge-base', '--is-ancestor', older, newer]); return true; } catch { return false; }
+}
+
 export function deleteRef(cwd: string, ref: string): void { try { git(cwd, ['update-ref', '-d', ref]); } catch { /* already gone */ } }
 
 /** A name git accepts as one ref component. */
@@ -163,6 +176,9 @@ export const remoteRef = (repoId: string, local: string) => local.replace(/^refs
  * bring them: a namespace of their own, so a fetch that prunes (fetch.prune) only ever removes
  * copies of the remote, never a record or link of this clone's that is not pushed yet. */
 export const FETCHED_RECORDS = 'refs/wisdom/fetched/records/';
+/** The record of each commit as this clone first saw its final guide on the remote. Only Wisdom
+ * writes it and no fetch does, so a `git pull` (wisdom team sync) cannot change what was seen. */
+export const FINAL_RECORDS = 'refs/wisdom/final/';
 export const FETCHED_LINKS = 'refs/wisdom/fetched/links/';
 
 /** A commit's record as text: this clone's own, else a copy `git pull` brought. */

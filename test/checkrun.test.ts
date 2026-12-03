@@ -22,6 +22,14 @@ test('the check run says the check\'s result in one line, worst first, and leads
   assert.match(run.summary, /^\*\*\[Open this pull request on the team's dashboard\]\(https:\/\/wisdom-app\.vercel\.app\/#\/change\/124\)\*\*.*It updates a few minutes after each push\.\n\n\*\*Needs attention\*\*/s);
   assert.match(run.text!, /^```text\n3 commits/);
 
+  assert.match(run.summary, /To fix a guide: someone with its sessions recorded runs wisdom guide <commit>/);
+  assert.doesNotMatch(run.summary, /Warnings/);
+
+  // Warnings: one line per kind of guide, however many commits, and no effect on the outcome.
+  const warned = checkRunText({ ok: true, text: '', commits: [{ ...commit(1, true), guides: ['model'] }, { ...commit(2, true), guides: ['model', 'plain'] }] });
+  assert.equal(warned.ok, true);
+  assert.match(warned.summary, /\*\*Warnings\*\* \(these fail nothing\)\n\n- 2 guides written by a model, .*\n- 1 guide built from the record with no model: /);
+
   const clean = checkRunText({ ok: true, text: '', commits: [commit(1, true), commit(2, true)] });
   assert.equal(clean.title, '2 of 2 commits explained by recorded sessions');
   assert.equal(clean.detailsUrl, undefined, 'no dashboard: no Details link, the summary stands alone');
@@ -66,6 +74,9 @@ test('in GitHub Actions: posted on the pull request\'s own head, written to the 
     assert.equal(body.details_url, 'https://wisdom-app.vercel.app/#/change/124');
     assert.equal(body.output.title, '0 of 1 commit explained by recorded sessions · 1 needs attention');
     assert.match(fs.readFileSync(summary, 'utf8'), /^## Wisdom\n\n\*\*0 of 1 commit explained by recorded sessions · 1 needs attention\*\*/);
+
+    const annotated = await reportCheck(dir, 'origin', { ...result, commits: [{ ...commit(1, true), guides: ['plain'] }] }, env);
+    assert.match(annotated[0], /^::warning title=Wisdom::1 guide built from the record with no model/);
 
     // A fork's read-only token: refused, said in one line, and the job summary still has it.
     refuse = true;

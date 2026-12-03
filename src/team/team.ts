@@ -4,10 +4,11 @@ import path from 'node:path';
 import { execSync } from 'node:child_process';
 import { draftFrom, writeShare, type Exported } from '../share/share.js';
 import { view } from '../read/views.js';
-import { agentWork, projectOf, type CommitRecord } from './commits.js';
+import { agentWork, projectOf, type CommitRecord, type RecordGuide } from './commits.js';
+import { PLAIN_WRITER } from './writer.js';
 import { problemSummary } from './plain.js';
-import { commitFiles, deleteRef, FETCHED_LINKS, git, gitError, gitIdentity, gitText, listRefs, oldPolicyNote, readFile, readPolicy, recordIds, recordRef, recorderId, recordRefs, recordsWithIds, recordText, teamCommit,
-  refExists, refSafe, remoteRef, resolve, sessionRef, setRef, trusted, type Policy } from './gitrefs.js';
+import { commitFiles, deleteRef, FETCHED_LINKS, FETCHED_RECORDS, FINAL_RECORDS, git, gitError, gitIdentity, gitText, isAncestor, listRefs, oldPolicyNote, readFile, readPolicy, recordIds, recordRef, recorderId, recordRefs, recordsWithIds, recordText, teamCommit,
+  refExists, refSafe, remoteRef, resolve, sessionRef, setRef, setRefs, trusted, type Policy } from './gitrefs.js';
 import { followLinks, linkWords, ownLink, readLink } from './links.js';
 import { writeJson } from '../storage/ledger.js';
 import { redactSecrets, scanSecrets } from '../share/secrets.js';
@@ -46,6 +47,77 @@ export function readDeleted(project: string): Deleted[] {
   try { return bytes ? JSON.parse(bytes.toString('utf8')) : []; } catch { return []; }
 }
 
+// ---------- records: the remote's copies and this clone's own ----------
+
+/** A guide that passed its check. Once pushed it is final (policy 6.12): nothing replaces it. */
+export const passed = (guide: RecordGuide | undefined): boolean => !!guide && !guide.problems.length;
+
+function recordAt(project: string, sha: string | undefined): CommitRecord | undefined {
+  const bytes = sha ? readFile(project, sha, 'record.json') : undefined;
+  try { return bytes ? JSON.parse(bytes.toString('utf8')) as CommitRecord : undefined; } catch { return undefined; }
+}
+
+/** The final guide of a commit, as this clone last saw the remote. */
+export function finalGuide(project: string, commit: string): RecordGuide | undefined {
+  return [FINAL_RECORDS, FETCHED_RECORDS].map(prefix => recordAt(project, resolve(project, `${prefix}${commit}`))?.guide).find(passed);
+}
+
+/** Run a fetch that brings the remote's records beside this clone's own (FETCHED_RECORDS), then
+ * settle each commit asked about (all of them when `commits` is not given):
+ *
+ *   no record of its own here         take the remote's
+ *   the remote's has a final guide    take the remote's; a guide written here is dropped (`lost`)
+ *   the remote's builds on this one   take the remote's
+ *   this one builds on the remote's   keep it: the next push sends it
+ *   both changed                      this one's passing guide on top of the remote's, else the remote's
+ *
+ * A record whose guide was final here already and reads differently on the remote now was changed
+ * by something other than Wisdom: the copy seen first (FINAL_RECORDS) stays, here and beside
+ * (changedOnRemote). */
+function bringRecords(project: string, fetch: () => void, commits?: Iterable<string>, lost: string[] = []): void {
+  const before = listRefs(project, FETCHED_RECORDS), finals = listRefs(project, FINAL_RECORDS);
+  fetch();
+  const theirs = listRefs(project, FETCHED_RECORDS);
+  const ours = listRefs(project, 'refs/wisdom/records/');
+  const changes: Parameters<typeof setRefs>[1] = [];
+  for (const commit of commits ?? [...theirs.keys()].map(ref => ref.slice(FETCHED_RECORDS.length))) {
+    const beside = `${FETCHED_RECORDS}${commit}`, ref = recordRef(commit);
+    let their = theirs.get(beside);
+    if (!their) continue;
+    const final = finals.get(`${FINAL_RECORDS}${commit}`), seen = final ?? before.get(beside);
+    if (seen && seen !== their && passed(recordAt(project, seen)?.guide) && readFile(project, seen, 'record.json')?.equals(readFile(project, their, 'record.json') ?? Buffer.alloc(0)) === false) {
+      changes.push({ ref: beside, sha: seen, old: their });
+      their = seen;
+    }
+    if (their !== final && passed(recordAt(project, their)?.guide)) changes.push({ ref: `${FINAL_RECORDS}${commit}`, sha: their, old: final });
+    const our = ours.get(ref);
+    if (our === their) continue;
+    if (!our) { changes.push({ ref, sha: their }); continue; }
+    const their_ = recordAt(project, their), our_ = recordAt(project, our);
+    const take = () => {
+      changes.push({ ref, sha: their, old: our });
+      if (our_?.guide && our_.guide.text !== their_?.guide?.text && !isAncestor(project, our, their!)) lost.push(commit);
+    };
+    if (passed(their_?.guide) || isAncestor(project, our, their)) take();
+    else if (isAncestor(project, their, our)) continue;
+    else if (their_ && passed(our_?.guide)) {
+      const { guideMissing: _, ...rest } = their_;
+      changes.push({ ref, old: our, sha: commitFiles(project, { 'record.json': JSON.stringify({ ...rest, guide: our_!.guide }, null, 2) + '\n' }, `wisdom record for ${commit}`, their) });
+    } else take();
+  }
+  setRefs(project, changes);
+}
+
+/** Commits whose record on the remote no longer reads as this clone first saw its final guide
+ * (see bringRecords), after a fetch of them. */
+function changedOnRemote(project: string, policy: Policy, refs: Map<string, string>, commits: Iterable<string>): string[] {
+  const finals = listRefs(project, FINAL_RECORDS);
+  return [...commits].filter(commit => {
+    const seen = finals.get(`${FINAL_RECORDS}${commit}`), now = refs.get(remoteRef(policy.repoId, recordRef(commit)));
+    return !!seen && !!now && seen !== now;
+  });
+}
+
 /** Bring the deletion list and all the team's sessions, records and links here: only for what
  * is about the whole remote (`wisdom team delete`, `prune`). Everything else fetches only what
  * is in question (fetchOnly). Missing refs are fine. Never pruned, even where the person set
@@ -53,9 +125,9 @@ export function readDeleted(project: string): Deleted[] {
  * the remote lacks it. */
 export function fetchRefs(project: string, remote: string, policy: Policy, refs = remoteRefs(project, remote, policy)): Map<string, string> {
   const base = `refs/wisdom/${policy.repoId}/`;
-  const specs = [`+${base}records/*:refs/wisdom/records/*`, `+${base}sessions/*:${FETCHED}*`, `+${base}links/*:${FETCHED_LINKS}*`];
+  const specs = [`+${base}records/*:${FETCHED_RECORDS}*`, `+${base}sessions/*:${FETCHED}*`, `+${base}links/*:${FETCHED_LINKS}*`];
   if (refs.has(`${base}deleted`)) specs.push(`+${base}deleted:${DELETED}`);
-  if ([...refs.keys()].length) git(project, ['fetch', '--no-tags', '--no-prune', '--quiet', remote, ...specs]);
+  if ([...refs.keys()].length) bringRecords(project, () => git(project, ['fetch', '--no-tags', '--no-prune', '--quiet', remote, ...specs]));
   return refs;
 }
 
@@ -65,11 +137,14 @@ export type Spec = [from: string, to: string];
 /** Move only what is in question (policy 5.22): fetch these refs, those the remote has (asking
  * for one it lacks would fail the whole fetch) and this clone does not have in that version.
  * They go to git on stdin, so thousands of them never meet Windows' command-line limit. Never
- * pruned (see fetchRefs). Returns how many were fetched. */
-export function fetchOnly(project: string, remote: string, refs: Map<string, string>, specs: Spec[]): number {
+ * pruned (see fetchRefs). Records come beside this clone's own and are settled (bringRecords);
+ * `lost` gets the commits whose guide written here gave way to the remote's. Returns how many were fetched. */
+export function fetchOnly(project: string, remote: string, refs: Map<string, string>, specs: Spec[], lost: string[] = []): number {
   const here = listRefs(project, 'refs/wisdom/');
   const wanted = [...new Map(specs.filter(([from, to]) => refs.has(from) && here.get(to) !== refs.get(from)).map(([from, to]) => [to, `+${from}:${to}`])).values()];
-  if (wanted.length) git(project, ['fetch', '--no-tags', '--no-prune', '--quiet', '--stdin', remote], { input: wanted.join('\n') + '\n' });
+  const fetch = () => { if (wanted.length) git(project, ['fetch', '--no-tags', '--no-prune', '--quiet', '--stdin', remote], { input: wanted.join('\n') + '\n' }); };
+  const records = specs.filter(([from, to]) => refs.has(from) && to.startsWith(FETCHED_RECORDS)).map(([, to]) => to.slice(FETCHED_RECORDS.length));
+  if (records.length) bringRecords(project, fetch, new Set(records), lost); else fetch();
   return wanted.length;
 }
 
@@ -82,7 +157,7 @@ export function fetchRecordsOf(project: string, remote: string, policy: Policy, 
   let todo = [...new Set(commits)];
   for (let step = 0; todo.length; step++) {
     for (const commit of todo) seen.add(commit);
-    fetchOnly(project, remote, refs, todo.flatMap((commit): Spec[] => [[`${base}records/${commit}`, recordRef(commit)], [`${base}links/${commit}`, `${FETCHED_LINKS}${commit}`]]));
+    fetchOnly(project, remote, refs, todo.flatMap((commit): Spec[] => [[`${base}records/${commit}`, `${FETCHED_RECORDS}${commit}`], [`${base}links/${commit}`, `${FETCHED_LINKS}${commit}`]]));
     if (step >= depth) break;
     // Read a link only where there is one: a branch can reach many thousands of commits.
     const records = recordRefs(project);
@@ -97,7 +172,7 @@ export function fetchRecordsOf(project: string, remote: string, policy: Policy, 
  * narrow fetch found nothing. Records are small; sessions are what is large. */
 export function fetchAllRecords(project: string, remote: string, policy: Policy, refs: Map<string, string>): void {
   const base = `refs/wisdom/${policy.repoId}/records/`;
-  if ([...refs.keys()].some(ref => ref.startsWith(base))) git(project, ['fetch', '--no-tags', '--no-prune', '--quiet', remote, `+${base}*:refs/wisdom/records/*`]);
+  if ([...refs.keys()].some(ref => ref.startsWith(base))) bringRecords(project, () => git(project, ['fetch', '--no-tags', '--no-prune', '--quiet', remote, `+${base}*:${FETCHED_RECORDS}*`]));
 }
 
 /** This clone's links of commits in `history` (team-mode commits only) that the remote lacks. A
@@ -253,6 +328,9 @@ function redactRecord(project: string, ref: string, remoteSha: string | undefine
 export interface PushResult { remote: string;
   /** `heldBack`: the short cause, when the session was not pushed and Wisdom retries it at the next push. */
   sessions: { id: string; state: string; heldBack?: string }[]; records: number; missing: string[];
+  /** Commits whose guide written here gave way to a final one on the remote, and those whose
+   * record on the remote was changed after its guide was final: neither is pushed over. */
+  lost: string[]; changed: string[];
   /** Values the secret scan redacted in the commit records pushed. */
   recordRedactions: number;
   /** Commit links sent, and why none went when they could not be (the outbox retries them). */
@@ -274,7 +352,11 @@ export function push(captures: SessionStore, dataDir: string, remoteName?: strin
   // Only what this push is about: the deletion list, and the remote's versions of these commits'
   // records, so a version redacted here goes on top of the remote's.
   const base = `refs/wisdom/${policy.repoId}/`;
-  fetchOnly(project, remote, refs, [[`${base}deleted`, DELETED], ...[...history, ...linked].map((commit): Spec => [`${base}records/${commit}`, recordRef(commit)])]);
+  const lost: string[] = [];
+  const recordRefsOf = [...history, ...linked].map((commit): Spec => [`${base}records/${commit}`, `${FETCHED_RECORDS}${commit}`]);
+  fetchOnly(project, remote, refs, [[`${base}deleted`, DELETED], ...recordRefsOf], lost);
+  let changed = new Set(changedOnRemote(project, policy, refs, [...history, ...linked]));
+  const toSend = (now: Map<string, string>) => unpushedRecords(project, policy, now, history, linked).filter(({ ref }) => !changed.has(ref.slice('refs/wisdom/records/'.length)));
   const linkRefs = unpushedLinks(project, policy, refs, history);
   let linksFailed: string | undefined;
   if (linkRefs.length) {
@@ -282,7 +364,7 @@ export function push(captures: SessionStore, dataDir: string, remoteName?: strin
     catch (error) { linksFailed = gitError(error); }
   }
   const deleted = new Set(readDeleted(project).map(d => d.key));
-  const records = unpushedRecords(project, policy, refs, history, linked);
+  let records = toSend(refs);
   const own = new Set(captures.database.manifests().map(m => m.captureId));
   const mine = (record: CommitRecord) => record.sessions.filter(s => (s.recorder ?? me) === me && own.has(s.id)).map(s => s.id);
   // A session held back at an earlier push (the project's check refused it, or could not run)
@@ -306,17 +388,37 @@ export function push(captures: SessionStore, dataDir: string, remoteName?: strin
     catch (error) { throw new Error(`Sessions could not be pushed to ${remote}, so no records were pushed: ${gitError(error)}`); }
   }
   let recordRedactions = 0;
-  for (const { ref } of records) recordRedactions += redactRecord(project, ref, refs.get(remoteRef(policy.repoId, ref)));
-  const recordSpecs = records.map(({ ref }) => `${ref}:${remoteRef(policy.repoId, ref)}`);
-  if (recordSpecs.length) {
-    try { git(project, ['push', '--quiet', '--no-verify', remote, ...recordSpecs]); }
-    catch (error) { throw new Error(`Records could not be pushed to ${remote}: ${gitError(error)}`); }
+  let sent = 0;
+  let listed = refs;
+  for (let attempt = 0; records.length; attempt++) {
+    for (const { ref } of records) recordRedactions += redactRecord(project, ref, listed.get(remoteRef(policy.repoId, ref)));
+    try {
+      git(project, ['push', '--quiet', '--no-verify', remote, ...records.map(({ ref }) => `${ref}:${remoteRef(policy.repoId, ref)}`)]);
+      // What the remote holds now: from here on, a passing guide in it is final.
+      const here = listRefs(project, 'refs/wisdom/records/'), beside = listRefs(project, FETCHED_RECORDS), finals = listRefs(project, FINAL_RECORDS);
+      setRefs(project, records.flatMap(({ ref }) => {
+        const commit = ref.slice('refs/wisdom/records/'.length), sha = here.get(ref)!;
+        const to = `${FETCHED_RECORDS}${commit}`, final = `${FINAL_RECORDS}${commit}`;
+        return [{ ref: to, sha, old: beside.get(to) }, ...(passed(recordAt(project, sha)?.guide) ? [{ ref: final, sha, old: finals.get(final) }] : [])];
+      }));
+      sent += records.length;
+      break;
+    } catch (error) {
+      // Someone's push came first: settle with what they sent, and try once more.
+      if (attempt) throw new Error(`Records could not be pushed to ${remote}: ${gitError(error)}`);
+      const asked = new Map(records.map(({ ref }) => [ref, remoteRef(policy.repoId, ref)]));
+      listed = remoteRefs(project, remote, policy);
+      fetchOnly(project, remote, listed, recordRefsOf, lost);
+      changed = new Set(changedOnRemote(project, policy, listed, [...history, ...linked]));
+      sent += [...asked].filter(([ref, to]) => listed.get(to) === resolve(project, ref)).length;
+      records = toSend(listed);
+    }
   }
   // Ready check: every session a pushed record names is on the remote.
   const after = remoteRefs(project, remote, policy);
   const missing = [...new Set(records.flatMap(({ record }) => record.sessions.map(s => sessionKey(s.recorder ?? me, s.id))))]
     .filter(key => !after.has(remoteRef(policy.repoId, sessionRef(key))));
-  return { remote, sessions, records: records.length, missing, recordRedactions, links: linksFailed ? 0 : linkRefs.length, ...(linksFailed ? { linksFailed } : {}) };
+  return { remote, sessions, records: sent, missing, lost: [...new Set(lost)], changed: [...changed], recordRedactions, links: linksFailed ? 0 : linkRefs.length, ...(linksFailed ? { linksFailed } : {}) };
 }
 
 interface Imports { [key: string]: { commit: string; shareId: string } }
@@ -445,8 +547,29 @@ export function prune(captures: SessionStore, remoteName?: string, now = Date.no
 /** `wisdom check --range base..head`, for CI: every commit of the PR with agent work has a
  * checked guide, and every session its record names is on the remote. Needs no data folder. */
 /** One commit as the check found it: `problems` fail it (the check's own rules); `recorded`:
- * whether any record stands for it (none fails nothing: made without Wisdom, or not linked yet). */
-export interface CheckedCommit { sha: string; subject: string; recorded: boolean; problems: string[] }
+ * whether any record stands for it (none fails nothing: made without Wisdom, or not linked yet).
+ * `guides`: the passing guides found. They fail nothing, and are said as a warning by kind. */
+export interface CheckedCommit { sha: string; subject: string; recorded: boolean; problems: string[]; guides?: ('model' | 'plain')[] }
+
+/** One line for each kind of passing guide, however many commits: what a reviewer should know
+ * about it. A model can be wrong; a plain guide does not explain. */
+export function guideWarnings(commits: CheckedCommit[]): string[] {
+  const count = (kind: 'model' | 'plain') => commits.flatMap(c => c.guides ?? []).filter(k => k === kind).length;
+  const guides = (n: number) => `${n} ${n === 1 ? 'guide' : 'guides'}`;
+  return [
+    ...(count('model') ? [`${guides(count('model'))} written by a model, so it may be wrong: the check proves its citations exist, not that it is right`] : []),
+    ...(count('plain') ? [`${guides(count('plain'))} built from the record with no model: it says which steps made the change, not why`] : []),
+  ];
+}
+
+/** How to fix what the check found, one line per kind of problem. */
+export function fixes(commits: CheckedCommit[]): string[] {
+  const problems = commits.flatMap(c => c.problems);
+  return [
+    ...(problems.some(p => /^agent work without a guide|^the guide did not pass/.test(p)) ? ['a guide: someone with its sessions recorded runs wisdom guide <commit>, pushes again, and re-runs this check (pushing only a guide starts no run)'] : []),
+    ...(problems.some(p => /^session .* is not on /.test(p)) ? ['a session: it goes with its author\'s next push; then re-run this check'] : []),
+  ];
+}
 
 export function prCheck(cwd: string, range: string, remoteName?: string): { ok: boolean; text: string; commits: CheckedCommit[] } {
   const policy = policyOrThrow(cwd);
@@ -507,10 +630,13 @@ export function prCheck(cwd: string, range: string, remoteName?: string): { ok: 
       ];
       problems += found.length;
       entry.problems.push(...found);
+      if (agent && record.guide && passed(record.guide)) (entry.guides ??= []).push(record.guide.writer === PLAIN_WRITER ? 'plain' : 'model');
       lines.push(`    ${found.length ? found.join(' · ') : [agent ? 'agent work' : 'no agent work recorded', record.guide ? `guide by ${record.guide.writer}` : '', `${record.sessions.length} sessions`].filter(Boolean).join(' · ')}`);
     }
     if (problems) failed++;
   }
+  const notes = [...guideWarnings(checked).map(line => `warning: ${line}`), ...fixes(checked).map(line => `to fix ${line}`)];
+  if (notes.length) lines.push('', ...notes);
   lines.unshift(`${commits.length} commits · ${failed ? `${failed} need attention` : 'all good'}`, '');
   return { ok: !failed, text: lines.join('\n'), commits: checked };
 }
