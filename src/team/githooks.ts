@@ -1,12 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 import { buildRecord } from '../read/discovery.js';
 import { ReadStore } from '../storage/readstore.js';
 import { startDetached } from '../service/client.js';
 import { agentWork, readCommit, type CommitRecord, type RecordGuide } from './commits.js';
 import { commitFiles, FETCHED_RECORDS, git, gitIdentity, gitText, listRefs, oldPolicyNote, patchId, readFile, readPolicy, recordIds, recordRef, recorderId, remoteRef, resolve, setRef, teamCommit, type Policy } from './gitrefs.js';
+import { bin } from './hookfiles.js';
 import { writeGuide } from './writer.js';
 import { modelOn } from './guides.js';
 import { readIgnored } from './plain.js';
@@ -14,6 +14,8 @@ import { plainWritten } from './writer.js';
 import { problemSummary, writtenBy } from './plain.js';
 import { fetchOnly, finalGuide, passed, push, pushHistory, pushLinks, remoteRefs, type PushResult } from './team.js';
 import { parseRewrites, writeLink } from './links.js';
+
+export { HOOKS, hooksDir, hooksInstalled, hookStates, installHooks, LOCAL_HOOKS, postCommitInstalled, removeHooks } from './hookfiles.js';
 
 /** What git gave the hook on stdin; empty when there is none. */
 function readStdin(): string {
@@ -40,72 +42,6 @@ function readStdin(): string {
  * post-commit, so a model writes a guide after each commit. The commit message stays as it
  * is, and nothing is pushed: the record and its guide live in this clone's refs/wisdom.
  */
-
-export const HOOKS = ['prepare-commit-msg', 'post-commit', 'post-rewrite', 'pre-push'] as const;
-/** The one hook `wisdom guide model enable` installs in a local-mode repository. */
-export const LOCAL_HOOKS = ['post-commit'] as const;
-type HookName = typeof HOOKS[number];
-const MARK = '# wisdom team-mode hook';
-const bin = fileURLToPath(new URL('../bin.js', import.meta.url));
-const unix = (file: string) => file.replaceAll('\\', '/');
-
-export function hooksDir(project: string): string {
-  return path.resolve(project, gitText(project, ['rev-parse', '--git-path', 'hooks']));
-}
-
-const ours = (file: string) => fs.existsSync(file) && fs.readFileSync(file, 'utf8').includes(MARK);
-
-export function hooksInstalled(project: string): boolean {
-  try { const dir = hooksDir(project); return HOOKS.every(name => ours(path.join(dir, name))); } catch { return false; }
-}
-
-/** Wisdom's post-commit hook keeps each commit's record (team mode, or local `wisdom guide model enable`). */
-export function postCommitInstalled(project: string): boolean {
-  try { return ours(path.join(hooksDir(project), 'post-commit')); } catch { return false; }
-}
-
-function script(name: string, dataDir: string): string {
-  const call = `"${unix(process.execPath)}" "${unix(bin)}" githook ${name} --data "${unix(dataDir)}" "$@"`;
-  // pre-push and post-rewrite read git's list on stdin; a chained hook gets it too, and so does
-  // Wisdom: post-rewrite the old and new shas, pre-push the commits being pushed (policy 5.22).
-  // Every other call reads nothing.
-  const stdin = name === 'pre-push' || name === 'post-rewrite';
-  const chain = stdin
-    ? 'input=$(cat)\nif [ -x "$0.pre-wisdom" ]; then printf \'%s\\n\' "$input" | "$0.pre-wisdom" "$@" || exit $?; fi\n'
-    : 'if [ -x "$0.pre-wisdom" ]; then "$0.pre-wisdom" "$@" || exit $?; fi\n';
-  const run = stdin ? `printf '%s\\n' "$input" | ${call} || true` : `${call} </dev/null || true`;
-  return `#!/bin/sh\n${MARK}: ${name}. Remove with: wisdom team hooks off (team mode) or wisdom guide model disable (local mode)\n${chain}${run}\nexit 0\n`;
-}
-
-export function installHooks(project: string, dataDir: string, names: readonly HookName[] = HOOKS): { dir: string; chained: string[] } {
-  const dir = hooksDir(project);
-  const inside = path.relative(project, dir);
-  if (!inside.startsWith('..') && !path.isAbsolute(inside) && gitText(project, ['ls-files', '--', inside])) {
-    throw new Error(`Git runs hooks from ${dir}, a folder this repository tracks (Husky, say), so Wisdom will not write into it. `
-      + `Add these lines to its hooks instead: ${names.map(name => `${name}: ${script(name, dataDir).split('\n').find(line => line.includes('githook'))}`).join('; ')}`);
-  }
-  fs.mkdirSync(dir, { recursive: true });
-  const chained: string[] = [];
-  for (const name of names) {
-    const file = path.join(dir, name);
-    if (fs.existsSync(file) && !ours(file) && !fs.existsSync(`${file}.pre-wisdom`)) { fs.renameSync(file, `${file}.pre-wisdom`); chained.push(name); }
-    fs.writeFileSync(file, script(name, dataDir), { mode: 0o755 });
-  }
-  return { dir, chained };
-}
-
-export function removeHooks(project: string, names: readonly HookName[] = HOOKS): string[] {
-  const dir = hooksDir(project);
-  const removed: string[] = [];
-  for (const name of names) {
-    const file = path.join(dir, name);
-    if (!ours(file)) continue;
-    fs.rmSync(file);
-    if (fs.existsSync(`${file}.pre-wisdom`)) fs.renameSync(`${file}.pre-wisdom`, file);
-    removed.push(name);
-  }
-  return removed;
-}
 
 // ---------- running them ----------
 

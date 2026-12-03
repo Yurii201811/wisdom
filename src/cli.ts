@@ -22,6 +22,7 @@ import { prCheck } from './team/team.js';
 import { relink, setSync, syncOn, workflowFile, writeWorkflow } from './team/relink.js';
 import { oldPolicyNote, POLICY_FILE, policyCommands, readPolicy, trustCommands, trusted, writePolicy } from './team/gitrefs.js';
 import { guideCommit, installHooks, LOCAL_HOOKS, pushNotes, removeHooks, runGitHook } from './team/githooks.js';
+import { remindHooks } from './team/reminder.js';
 import { modelOn, setModel } from './team/guides.js';
 import { problemSummary, writtenBy } from './team/plain.js';
 import { serveMcp } from './service/mcp.js';
@@ -257,6 +258,14 @@ async function main(): Promise<void> {
   // track and resume write the hooks again themselves.
   const stale = ['track', 'resume', 'disconnect'].includes(command) ? [] : staleHooks(dataDir);
   if (stale.length) console.error(`Wisdom's hooks for ${stale.join(', ')} point to a Wisdom build that has moved, so they cannot run. Run: wisdom init`);
+  // Only a person at a terminal is asked: an agent's shell (some have a terminal), CI, pipes, and the
+  // commands that run unattended go on without a word.
+  const unattended = command === 'mcp' || command === 'daemon' || (command === 'team' && first === 'hooks');
+  const agent = process.env.WISDOM_SESSION || process.env.CLAUDECODE || process.env.CODEX_THREAD_ID || process.env.CI;
+  if (!unattended && !agent && process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY) {
+    const project = path.dirname(dataDir);
+    await remindHooks(project, dataDir, { say: line => console.error(line), ask: askYes, install: () => teamHooks(project, dataDir) });
+  }
   if (command === 'daemon') {
     if (first === 'run') {
       // Hooks start the daemon too, so a broken wisdom.yaml means the defaults here, never no daemon.
@@ -465,6 +474,11 @@ function teamHooks(project: string, dataDir: string): void {
     if (waiting.length) console.log(`${POLICY_FILE} asks to run ${waiting.map(command => `\`${command}\``).join(' and ')} on this machine. `
       + 'Nothing runs until you read it and trust it: wisdom team trust');
   } catch (error) { console.log(`Wisdom's git hooks are not installed. ${error instanceof Error ? error.message : error}`); }
+}
+
+/** Team mode is on here, so the hooks are needed. A team file that cannot be read counts as none. */
+function needsHooks(project: string): boolean {
+  try { return !!readPolicy(project); } catch { return false; }
 }
 
 /** Sessions removed for everyone: the team's dashboard, if there is one, drops them now (gh) or says when. */
@@ -886,7 +900,7 @@ async function teamCommand(command: string, args: string[], values: { remote?: s
   if (action === 'hooks') {
     if (session === 'off') {
       const removed = removeHooks(project);
-      console.log(removed.length ? `Removed Wisdom's ${removed.join(', ')} hooks.` : 'Wisdom\'s git hooks were not installed.');
+      console.log(removed.length ? `Removed Wisdom's ${removed.join(', ')} hooks.${needsHooks(project) ? ' This is a team project, so your agent work is no longer sent to the team when you push, and Wisdom asks once a day to set them up again.' : ''}` : 'Wisdom\'s git hooks were not installed.');
       // Its lines in the fetch list go too: hooks off undoes what hooks on offered.
       try { if (readPolicy(project) && setSync(project, false).changed) console.log('Removed Wisdom\'s two lines from the remote\'s fetch list in .git/config, too.'); } catch { /* no remote: nothing to undo */ }
       return 0;

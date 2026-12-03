@@ -86,7 +86,7 @@ test('team mode: every commit gets its link line, a model writes the guide after
   try {
     installHooks(alice.dir, alice.data);
     trustPolicy(alice);
-    assert.equal(hooksInstalled(alice.dir), true);
+    assert.equal(hooksInstalled(alice.dir, alice.data), true);
     const { captureId: id } = await openSession(daemon.connection, { harness: 'pi', sessionId: 'alice-session-1', workspaceRoot: alice.dir, source: null });
     const send = (o: unknown) => observeSession(daemon.connection, id, o);
     await send(obs('input', { data: { text: 'Make two say TWO.' } }));
@@ -215,7 +215,7 @@ test('team mode: every commit gets its link line, a model writes the guide after
     assert.match(prCheck(bob.dir, `${base}..${sha}`).text, /session alice-se is not on origin/);
 
     assert.deepEqual(removeHooks(alice.dir), ['prepare-commit-msg', 'post-commit', 'post-rewrite', 'pre-push']);
-    assert.equal(hooksInstalled(alice.dir), false);
+    assert.equal(hooksInstalled(alice.dir, alice.data), false);
   } finally {
     await daemon.close(); await bobDaemon?.close();
     fs.rmSync(root, { recursive: true, force: true });
@@ -313,7 +313,7 @@ test('local mode: glance --commit shows a plain guide built when read; guide on 
     assert.equal(fs.existsSync(path.join(hooks, 'post-commit')), true);
     assert.equal(fs.existsSync(path.join(hooks, 'prepare-commit-msg')), false);
     assert.equal(fs.existsSync(path.join(hooks, 'pre-push')), false);
-    assert.equal(hooksInstalled(me.dir), false);
+    assert.equal(hooksInstalled(me.dir, me.data), false);
 
     const PATH = pathWithoutClaude();
     if (PATH) {

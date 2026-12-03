@@ -9,6 +9,7 @@ import { hookCommand, hookState, resolveCommand, skillState, type Command, type 
 import { hookEvents, inspectHooks, requireTrustedHooks } from '../harnesses/codex/launch.js';
 import { piCommand } from '../harnesses/pi/launch.js';
 import { gitText, oldPolicyNote, POLICY_FILE, policyCommands, readPolicy, trusted, type Policy } from '../team/gitrefs.js';
+import { hookLoss, hookStates } from '../team/hookfiles.js';
 
 export type Level = 'ok' | 'note' | 'problem';
 export interface Check { level: Level; name: string; detail: string; fix?: string }
@@ -82,7 +83,7 @@ export async function diagnose(dataDir: string, bins: { claude?: string; codex?:
   return checks;
 }
 
-/** Team mode: the old team file nobody reads, commands not trusted here, and guide settings in
+/** Team mode: the old team file nobody reads, git hooks missing or not working, commands not trusted here, and guide settings in
  * the person's own file that team mode ignores. Nothing at all in a local repository. */
 function teamChecks(project: string, dataDir: string, settings: ReturnType<typeof settingsOrDefaults>): Check[] {
   let policy: Policy | undefined;
@@ -97,6 +98,7 @@ function teamChecks(project: string, dataDir: string, settings: ReturnType<typeo
   checks.push(waiting.length
     ? { level: 'problem', name: 'Team', detail: `${POLICY_FILE} runs ${waiting.map(command => `\`${command}\``).join(' and ')} here, not trusted yet, so ${policy.check && waiting.includes(policy.check) ? 'your sessions are not pushed' : 'your guides are not written'} until you read and trust ${waiting.length === 1 ? 'it' : 'them'}`, fix: 'wisdom team trust' }
     : { level: 'ok', name: 'Team', detail: `team mode, ${POLICY_FILE} reads correctly${policyCommands(policy).length ? ', its commands are trusted here' : ''}` });
+  checks.push(...gitHooksCheck(project, dataDir));
   const ignored = (['model', 'turns', 'timeoutSeconds', 'extra'] as const).filter(key => settings.guides?.[key] !== undefined);
   if (ignored.length) checks.push({ level: 'note', name: 'Team', detail: `team mode: guides.${ignored.join(', guides.')} in ${SETTINGS_FILE} ${ignored.length === 1 ? 'is' : 'are'} ignored; guides are written as ${POLICY_FILE} says, the same for everyone` });
   // Whether git pull brings the team's commit links and records (wisdom team sync). The same two
@@ -111,6 +113,22 @@ function teamChecks(project: string, dataDir: string, settings: ReturnType<typeo
   try { outbox = JSON.parse(fs.readFileSync(path.join(dataDir, 'links-outbox.json'), 'utf8')); } catch { outbox = undefined; }
   if (outbox) checks.push({ level: 'note', name: 'Team', detail: `commit links are waiting to be sent since ${outbox.since ?? 'an earlier push'} (${outbox.cause ?? 'the push failed'}); they are retried in the background and at each commit and push`, fix: 'git push, or wisdom team push' });
   return checks;
+}
+
+/** Team mode's four git hooks: without them nothing reaches the team, and nothing else says so. */
+function gitHooksCheck(project: string, dataDir: string): Check[] {
+  const name = 'Git hooks', fix = 'wisdom team hooks on';
+  let states: ReturnType<typeof hookStates>;
+  try { states = hookStates(project, dataDir); }
+  catch (error) { return [{ level: 'problem', name, detail: `could not be checked: ${error instanceof Error ? error.message.split('\n')[0] : error}` }]; }
+  const of = (state: string) => states.filter(hook => hook.state === state).map(hook => hook.name);
+  const missing = of('missing'), broken = of('broken'), other = of('other');
+  if (missing.length || broken.length) {
+    const what = [...(missing.length ? [`${missing.join(', ')} missing`] : []), ...(broken.length ? [`${broken.join(', ')} out of date or not able to run`] : [])].join('; ');
+    return [{ level: 'problem', name, detail: `${what}, so ${hookLoss([...missing, ...broken])}`, fix }];
+  }
+  if (other.length) return [{ level: 'note', name, detail: `${other.join(', ')} run${other.length === 1 ? 's' : ''} a different copy of Wisdom`, fix }];
+  return [{ level: 'ok', name, detail: `all ${states.length} in place` }];
 }
 
 async function daemonCheck(dataDir: string): Promise<Check & { health?: any }> {
