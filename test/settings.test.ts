@@ -29,7 +29,7 @@ test('no wisdom.yaml, or the written one with only comments, means every default
     write(root, uncommented);
     assert.deepEqual(readSettings(root), { version: 1, harnesses: { claude: true, codex: true, pi: true }, paths: { claude: 'claude', codex: 'codex' },
       skill: true, mcp: true, recording: { idleMinutes: 10, maxFileMB: 1, ignore: [], skipFolders: [] }, daemon: { port: 7434, dashboard: true },
-      guides: { model: 'claude-haiku-5-5', timeoutSeconds: 150, turns: 30, extra: '' },      share: { secrets: 'ask' }, prices: {}, handoff: { longSessionTokens: 150000, extra: '' } });
+      guides: { useModel: false, model: 'claude-haiku-5-5', timeoutSeconds: 150, turns: 30, extra: '' },      share: { secrets: 'ask' }, prices: {}, handoff: { longSessionTokens: 150000, extra: '' } });
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -112,7 +112,7 @@ test('harnesses off, another installation, no skill and no ledger tool each come
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('recording, guide, handoff, share and price settings are checked, and guide on|off keeps the file\'s own lines', () => {
+test('recording, guide, handoff, share and price settings are checked, and guide model enable|disable keeps the file\'s own lines', () => {
   const root = folder();
   try {
     write(root, 'version: 1\nrecording:\n  ignore: [secrets/, \'data\\big.csv\']\n  skipFolders: [target]\n  idleMinutes: 30\n');
@@ -124,13 +124,13 @@ test('recording, guide, handoff, share and price settings are checked, and guide
       assert.throws(() => readSettings(root), said, bad);
     }
     write(root, '# my own note\nversion: 1\ndaemon:\n  port: 7600 # mine\n');
-    setSetting(root, ['guides', 'on'], true);
+    setSetting(root, ['guides', 'useModel'], true);
     const text = fs.readFileSync(path.join(root, SETTINGS_FILE), 'utf8');
     assert.match(text, /# my own note/);
     assert.match(text, /port: 7600 # mine/);
-    assert.deepEqual(readSettings(root).guides, { on: true });
+    assert.deepEqual(readSettings(root).guides, { useModel: true });
     write(root, 'version: 1\nnope: 1\n');
-    assert.throws(() => setSetting(root, ['guides', 'on'], true), /nope/);
+    assert.throws(() => setSetting(root, ['guides', 'useModel'], true), /nope/);
     assert.equal(fs.readFileSync(path.join(root, SETTINGS_FILE), 'utf8'), 'version: 1\nnope: 1\n', 'a file with a problem is not touched');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

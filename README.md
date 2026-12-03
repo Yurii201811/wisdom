@@ -91,8 +91,8 @@ Details in [two ways to record](docs/usage.md#two-ways-to-record).
 | `wisdom share <id>` / `wisdom import <file>` | Send a session to a teammate, read one you received |
 | `wisdom export <id> --out session.md` | A session as Markdown, for a PR or an issue |
 | `wisdom glance --commit HEAD` | Which recorded steps made each piece of a commit, with its guide |
-| `wisdom guide on` / `off` | A model writes each commit's guide, or Wisdom's plain one does |
-| `wisdom guide <commit>` | Have a model write one commit's guide now |
+| `wisdom guide model enable` / `disable` | Whether a model writes each commit's guide, instead of the plain one |
+| `wisdom guide <commit> [--model]` | Write one commit's guide now, plain or by a model; `--ignore "<session>: <reason>"` leaves a session out |
 | `wisdom team init` | Turn on team mode: write `wisdom-team.yaml` to commit |
 | `wisdom team trust` | Read and allow the commands the team file runs on your machine |
 | `wisdom team fetch` / `push` | Read teammates' sessions, or send yours without a `git push` |
@@ -129,7 +129,7 @@ New in 0.6.0.
 
 `wisdom glance --commit HEAD` lists each piece of a commit with the recorded step that made it, and says `not recorded` for anything no session explains. Start from `git blame` and you get from a line of code to the turn that wrote it. Wisdom keeps that answer for each commit you make while it runs, in your own `.git`, never on a branch.
 
-Each commit with agent work can also get a short **guide**: what changed and why, citing the steps. Outside team mode, Wisdom builds a plain one from the record each time you read it; `wisdom guide on` has a cheap model (Claude Haiku through your own Claude Code) read the sessions since your last commit and write it.
+Each commit with agent work can also get a short **guide**: what changed and why, citing the steps. Outside team mode, Wisdom builds a plain one from the record each time you read it; `wisdom guide model enable` has a cheap model (Claude Haiku through your own Claude Code) read the sessions since your last commit and write it.
 
 `wisdom commits` shows the same in the browser: what landed on main and how, your other branches, each commit with its pieces, guide and sessions, and a session's turns down to the chat view. Every status is checked again against your recordings, and the page follows along live as you or an agent commit, amend or rebase. More in [Commits on this machine](docs/usage.md#commits-on-this-machine).
 
@@ -150,7 +150,7 @@ wisdom team fetch                 # bring teammates' sessions here, read-only
 wisdom glance --commit <commit>   # any commit, with the steps that made it and its guide
 ```
 
-- **On commit**, Wisdom adds a `Wisdom-Record:` line to the message as a readable backup. A background job then keeps the record, and for agent work Wisdom's plain guide. Run `wisdom guide on` to have a model write it instead.
+- **On commit**, Wisdom adds a `Wisdom-Record:` line to the message as a readable backup. A background job then keeps the record, and for agent work Wisdom's plain guide. Run `wisdom guide model enable` to have a model write it instead.
 - **When a commit gets a new sha** (an amend, a rebase, a squash or rebase merge on GitHub), a [commit link](docs/team.md#commit-links) leads from it to the records of the commits it came from: git's own hook writes it on your machine, and a CI job (`wisdom team relink`) writes it for merges GitHub makes. `wisdom team sync on` has `git pull` bring them.
 - **On push**, your `git push` waits for any guide still being written, up to five minutes, then sends the commit links, the sessions and the records, every possible secret redacted. A failure here never stops your push.
 - **In CI**, `wisdom check --range origin/main..HEAD` fails a pull request whose agent commits have no guide, or whose sessions aren't on the remote.

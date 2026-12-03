@@ -12,9 +12,9 @@ import { prCheck, prune } from '../src/team/team.js';
 import { commitFiles, oldPolicyNote, policyCommands, readFile, readPolicy, recordRef, refExists, setRef, trustCommands, trusted, writePolicy } from '../src/team/gitrefs.js';
 import { guideCommit, hooksDir, hooksInstalled, installHooks, jobs, LOCAL_HOOKS, parsePushed, removeHooks, runGitHook } from '../src/team/githooks.js';
 import { relink } from '../src/team/relink.js';
-import { checkGuide, fillFromPlain, setGuides } from '../src/team/guides.js';
+import { checkGuide, citeTurns, fillFromPlain, modelOn, setModel } from '../src/team/guides.js';
 import { claudeOutput, guidePrompt, guideSettings } from '../src/team/writer.js';
-import { GUIDE_OPENING, items, PLAIN_MARK, plainGuide, problemSummary, writtenBy } from '../src/team/plain.js';
+import { GUIDE_OPENING, items, notRead, PLAIN_MARK, plainGuide, problemSummary, readIgnored, turnItems, writtenBy } from '../src/team/plain.js';
 import { guideWriterRun } from '../src/record/captures.js';
 import { startDetached } from '../src/service/client.js';
 import { observeSession, openSession } from './session.js';
@@ -39,12 +39,12 @@ function fakeWriter(root: string): string {
   fs.writeFileSync(file, `let input = '';
 process.stdin.on('data', chunk => input += chunk);
 process.stdin.on('end', () => {
-  const template = input.slice(input.indexOf('## Items'), input.indexOf('\\nCommit '));
+  const template = input.slice(input.indexOf('## Turns'), input.indexOf('\\nCommit '));
   const items = template.split('\\n').filter(line => line.startsWith('- '));
-  const out = ['## Summary', 'Written by a stand-in for ' + process.env.WISDOM_GUIDE_MODEL + '.', '', '## Items'];
+  const out = ['## Summary', 'Written by a stand-in for ' + process.env.WISDOM_GUIDE_MODEL + '.', '', '## Turns'];
   for (const line of items) {
-    const step = / · (\\S+)(?: \\([^)]*\\))? in session (\\S+)/.exec(line);
-    out.push(line, step ? '  Made by this step [' + step[1] + ' ' + step[2] + '].' : '  No recording explains it.');
+    const step = /^- (\\S+) in session (\\S+)/.exec(line);
+    out.push(line, step ? '  Made by this step [' + step[1] + '/c1 ' + step[2] + ']; its turn: [' + step[1] + ' ' + step[2] + '].' : '  No recording explains it.');
   }
   process.stdout.write(out.join('\\n') + '\\n');
 });
@@ -81,7 +81,7 @@ test('team mode: every commit gets its link line, a model writes the guide after
   const base = alice.git('rev-parse', 'HEAD');
 
   const daemon = await startDaemon(alice.data, 0);
-  setGuides(alice.data, true);
+  setModel(alice.data, true);
   let bobDaemon: Awaited<ReturnType<typeof startDaemon>> | undefined;
   try {
     installHooks(alice.dir, alice.data);
@@ -105,7 +105,7 @@ test('team mode: every commit gets its link line, a model writes the guide after
     assert.match(kept.guide.writer, /writer\.mjs" \(model not named\)$/);
     assert.doesNotMatch(kept.guide.writer, /claude-haiku/);
     assert.deepEqual(kept.guide.problems, []);
-    assert.match(kept.guide.text, /^- a\.ts @@ -2,1 \+2,1 @@ · t1\/c1 in session alice-se\n {2}Made by this step \[t1\/c1 alice-se\]\.$/m);
+    assert.match(kept.guide.text, /^- t1 in session alice-se · 1 piece in a\.ts\n {2}Made by this step \[t1 alice-se\]; its turn: \[t1 alice-se\]\.$/m);
     // The job says what it did, one line in jobs.log.
     const jobsLog = path.join(alice.data, 'jobs.log');
     const logged = await until('the job line', () => fs.existsSync(jobsLog) ? fs.readFileSync(jobsLog, 'utf8').split('\n').find(l => l.includes(sha.slice(0, 12))) : undefined);
@@ -150,7 +150,8 @@ test('team mode: every commit gets its link line, a model writes the guide after
 
     // A person who turns guides off calls no model: Wisdom writes a plain guide from the
     // record, and CI accepts it. The window now starts at Alice's previous commit.
-    setGuides(alice.data, false);
+    setModel(alice.data, false);
+    assert.equal(modelOn(alice.data), false);
     await send(obs('input', { data: { text: 'Make one say ONE.' } }));
     await send(obs('tool_started', { toolCallId: 'e2', toolName: 'edit', data: { input: { path: 'a.ts' } } }));
     fs.writeFileSync(path.join(alice.dir, 'a.ts'), 'ONE\nTWO\n');
@@ -160,7 +161,7 @@ test('team mode: every commit gets its link line, a model writes the guide after
     const offRecord = await until('the plain guide', () => record(alice.dir, off)?.guide ? record(alice.dir, off) : undefined);
     assert.equal(offRecord.guide.writer, 'Wisdom, no model');
     assert.deepEqual(offRecord.guide.problems, []);
-    assert.match(offRecord.guide.text, /^ {2}Made by \[t2\/c1 alice-se\] \(pi\)\. Asked in t2: "Make one say ONE\."\.$/m);
+    assert.match(offRecord.guide.text, /^- t2 in session alice-se · 1 piece in a\.ts\n {2}Made in \[t2 alice-se\] \(pi\)\. Asked: "Make one say ONE\."\.$/m);
     assert.equal(offRecord.window.since.commit, sha);
     assert.deepEqual(offRecord.sessions[0].turns, [1, 2]);
     assert.match((await call(daemon.connection, '/ledger', { glance: true, commit: 'HEAD' })).text,
@@ -186,7 +187,7 @@ test('team mode: every commit gets its link line, a model writes the guide after
     // A citation of a turn outside the window, or of a session that is not the commit's, fails the check.
     const ids = () => ['alice-session-1', 'other-session-x'];
     const narrow = { ...offRecord, sessions: [{ ...offRecord.sessions[0], turns: [2, 2] }] };
-    assert.match(checkGuide(offRecord.guide.text.replace('[t2/c1 alice-se]', '[t1/c1 alice-se]'), narrow, () => daemon.captures, ids).join('\n'), /outside this commit's window/);
+    assert.match(checkGuide(offRecord.guide.text.replace('[t2 alice-se]', '[t1 alice-se]'), narrow, () => daemon.captures, ids).join('\n'), /outside this commit's window/);
 
     // Retention keeps a session a pushed record still names.
     fs.writeFileSync(policyFile, stringify({ ...parse(fs.readFileSync(policyFile, 'utf8')), retentionDays: 30 }));
@@ -293,8 +294,8 @@ test('local mode: glance --commit shows a plain guide built when read; guide on 
     // Read, the record has a plain guide, built now: the same text each time, never stored.
     const read = async () => (await call(daemon.connection, '/ledger', { glance: true, commit: sha })).text;
     const text = await read();
-    assert.match(text, new RegExp(`^guide · plain, built from the record now, no model · derived, not evidence · not stored; a model guide on request: wisdom guide ${sha.slice(0, 12)}$`, 'm'));
-    assert.match(text, /^ {4}- a\.ts @@ -2,1 \+2,1 @@ · t1\/c1 in session me-sessi\n {6}Made by \[t1\/c1 me-sessi\] \(pi\)\. Asked in t1: "Make two say TWO\."\.$/m);
+    assert.match(text, new RegExp(`^guide · plain, built from the record now, no model · derived, not evidence · not stored; a model guide on request: wisdom guide ${sha.slice(0, 12)} --model$`, 'm'));
+    assert.match(text, /^ {4}- t1 in session me-sessi · 1 piece in a\.ts\n {6}Made in \[t1 me-sessi\] \(pi\)\. Asked: "Make two say TWO\."\.$/m);
     assert.equal(await read(), text);
     assert.equal(record(me.dir, sha).guide, undefined);
 
@@ -306,7 +307,7 @@ test('local mode: glance --commit shows a plain guide built when read; guide on 
     assert.throws(() => guideCommit(me.data, other), /the guide must read session gone-session, which is no longer recorded here .* The record stays as it is\./);
 
     // wisdom guide on, in local mode: one post-commit hook, nothing else.
-    setGuides(me.data, true);
+    setModel(me.data, true);
     installHooks(me.dir, me.data, LOCAL_HOOKS);
     const hooks = hooksDir(me.dir);
     assert.equal(fs.existsSync(path.join(hooks, 'post-commit')), true);
@@ -350,7 +351,7 @@ test('a commit whose job died gets its record and guide from wisdom guide <commi
   const { file: policyFile } = writePolicy(alice.dir);
   fs.writeFileSync(policyFile, stringify({ ...parse(fs.readFileSync(policyFile, 'utf8')), guides: { command: fakeWriter(root), model: 'claude-haiku-5-5' } }, null, 2));
   // This policy names its model too, so the guide's label names it: '<model> via <command>'.
-  setGuides(alice.data, true);
+  setModel(alice.data, true);
   alice.git('add', '-A'); alice.git('commit', '-q', '-m', 'start'); alice.git('push', '-q', 'origin', 'main');
   const daemon = await startDaemon(alice.data, 0);
   try {
@@ -527,7 +528,7 @@ test('a secret quoted in a commit record is redacted before push, in every versi
   const daemon = await startDaemon(alice.data, 0);
   try {
     installHooks(alice.dir, alice.data);
-    setGuides(alice.data, false);
+    setModel(alice.data, false);
     const { captureId: id } = await openSession(daemon.connection, { harness: 'pi', sessionId: 'secret-session', workspaceRoot: alice.dir, source: null });
     const send = (o: unknown) => observeSession(daemon.connection, id, o);
     await send(obs('input', { data: { text: `Use the key ${secret} and shout.` } }));
@@ -568,7 +569,7 @@ test('a session the project\'s check held back is tried again at each push, with
   const daemon = await startDaemon(alice.data, 0);
   try {
     installHooks(alice.dir, alice.data);
-    setGuides(alice.data, false);
+    setModel(alice.data, false);
     const { captureId: id } = await openSession(daemon.connection, { harness: 'pi', sessionId: 'held-session', workspaceRoot: alice.dir, source: null });
     const send = (o: unknown) => observeSession(daemon.connection, id, o);
     await send(obs('input', { data: { text: 'Shout.' } }));
@@ -627,7 +628,7 @@ test('a commit\'s job goes by the guide switch and writer as they were at the co
     alice.git('-c', `core.hooksPath=${noHooks}`, 'commit', '-q', '-am', 'shout');
     const sha = alice.git('rev-parse', 'HEAD');
     // post-commit keeps the switch and the writer in the job file.
-    setGuides(alice.data, false);
+    setModel(alice.data, false);
     runGitHook('post-commit', [], alice.data, () => {});
     const jobFile = path.join(alice.data, 'jobs', sha);
     assert.deepEqual(JSON.parse(fs.readFileSync(jobFile, 'utf8')).settings?.guides, false);
@@ -636,13 +637,13 @@ test('a commit\'s job goes by the guide switch and writer as they were at the co
     fs.mkdirSync(path.join(alice.data, 'jobs'), { recursive: true });
     fs.writeFileSync(jobFile, JSON.stringify({ sha, at: new Date().toISOString(), attempts: 1, settings: { guides: false } }));
     alice.git('update-ref', '-d', recordRef(sha));
-    setGuides(alice.data, true);
+    setModel(alice.data, true);
     runGitHook('record', [sha], alice.data, () => {});
     assert.equal(record(alice.dir, sha).guide.writer, 'Wisdom, no model');
   } finally { await daemon.close(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); }
 });
 
-test('a huge commit made by one step is one guide item, and a guide of the grouped items passes the check (live test 8.1)', () => {
+test('a huge commit made by one step is one guide item, and a guide of the grouped items, as written before 0.6.2, still passes the check (live test 8.1)', () => {
   const step = { session: 'big-session-1', position: 't1/c1', attribution: 'observed-during-tool', before: null, after: 'h' };
   const other = { ...step, position: 't2/c1' };
   const files = Array.from({ length: 2000 }, (_, n) => ({ path: `gen/f${n}.ts`, operation: 'create', added: 1, removed: 0, complete: true, chain: [0],
@@ -660,40 +661,71 @@ test('a huge commit made by one step is one guide item, and a guide of the group
   // A guide answering the three items passes the check (skip: needs no session to open).
   const guide = ['## Summary', 'Generated files.', '', '## Items', ...list.flatMap(item => [`- ${item.key} · ${item.label}`, '  skip: test']), ''].join('\n');
   assert.deepEqual(checkGuide(guide, big, () => undefined, () => []), []);
+  assert.deepEqual(turnItems(big).map(item => `${item.key} · ${item.label}`.replace(/gen\/f0.*more/, 'FILES')), [
+    't1 in session big-sess · 2000 pieces in FILES', 't2 in session big-sess · 1 piece in src/main.ts', 'not recorded · 1 piece in notes.txt']);
   assert(plainGuide(big, () => undefined).split('\n').length < 20, 'the plain guide is short too');
 });
 
-test('a model guide that stops early is filled from the record: every piece is answered, the model\'s own items stay, and the check passes on coverage', () => {
-  const step = (n: number) => ({ session: 'fill-session-1', position: `t1/c${n}`, attribution: 'observed-during-tool', before: null, after: `h${n}` });
+test('a model guide that stops early is filled from the record: every turn is answered, the model\'s own items stay, and the check passes on coverage', () => {
+  const step = (n: number) => ({ session: 'fill-session-1', position: `t${n}/c1`, attribution: 'observed-during-tool', before: null, after: `h${n}` });
   const files = Array.from({ length: 6 }, (_, n) => ({ path: `src/f${n}.ts`, operation: 'create', added: 1, removed: 0, complete: true, chain: [n],
     pieces: [{ header: '@@ -0,0 +1,1 @@', steps: [n], unexplained: 0 }] }));
   const rec = { kind: 'wisdom-commit-record', version: 1, commit: { sha: 'e'.repeat(40), subject: 'six files', committedAt: new Date().toISOString(), tree: '' },
     made: 'commit', madeAt: new Date().toISOString(), wisdomVersion: 'test', steps: files.map((_, n) => step(n + 1)), files,
-    sessions: [{ id: 'fill-session-1', harness: 'claude-code', positions: files.map((_, n) => `t1/c${n + 1}`) }] } as any;
-  const list = items(rec);
-  // As on a 95-piece commit: two items written, one with no citation, the rest never reached.
-  const model = ['## Summary', 'Adds six files.', '', '## Items',
-    `- ${list[0].key} · ${list[0].label}`, '  The first file [t1/c1 fill-ses].',
-    `- ${list[1].key} · ${list[1].label}`, '  The second file, no citation.',
-    '', '## Beyond the edits', 'Not covered: the other four files.', ''].join('\n');
-  const coverage = (text: string) => checkGuide(text, rec, () => undefined, () => []).filter(p => /is missing|cites none|nothing is written/.test(p));
-  assert.equal(coverage(model).length, 5, '4 missing, 1 without a citation');
+    sessions: [{ id: 'fill-session-1', harness: 'claude-code', positions: files.map((_, n) => `t${n + 1}/c1`) }] } as any;
+  const list = turnItems(rec);
+  const model = ['## Summary', 'Adds six files.', '', '## Turns',
+    `- ${list[0].key} · ${list[0].label}`, '  The first file [t1 fill-ses].',
+    `- ${list[1].key} · ${list[1].label}`, '',
+    '', '## Beyond the edits', 'Not covered: the other four files.', '', '## Not read', '- invented by the model', ''].join('\n');
+  const coverage = (text: string) => checkGuide(text, rec, () => undefined, () => []).filter(p => /is missing|nothing is written/.test(p));
+  assert.equal(coverage(model).length, 5, '4 missing, 1 empty');
   const filled = fillFromPlain(model, rec, () => undefined);
   assert.deepEqual([filled.filled, filled.items], [5, 6]);
   assert.deepEqual(coverage(filled.text), [], 'every item answered');
-  assert.match(filled.text, /^## Summary\nAdds six files\.\n\n## Items\n/, 'the model\'s summary stays');
-  assert.match(filled.text, /The first file \[t1\/c1 fill-ses\]\./, 'the model\'s own item stays as written');
-  assert.doesNotMatch(filled.text, /no citation/, 'an item with no citation is replaced');
+  assert.match(filled.text, /^## Summary\nAdds six files\.\n\n## Turns\n/, 'the model\'s summary stays');
+  assert.match(filled.text, /The first file \[t1 fill-ses\]\./, 'the model\'s own item stays as written');
   assert.equal(filled.text.split(PLAIN_MARK).length - 1, 5, 'each filled item says it is from the record');
-  assert.match(filled.text, /\n## Beyond the edits\nNot covered: the other four files\.\n$/, 'its closing sections stay, at the end');
+  assert.match(filled.text, /\n## Beyond the edits\nNot covered: the other four files\.\n$/, 'its closing sections stay, at the end, and its own "Not read" does not');
   assert.deepEqual(list.map(item => filled.text.indexOf(`- ${item.key}`) >= 0), list.map(() => true));
   // A guide that answers everything is left exactly as it was; one with no summary gets the plain one.
   const whole = plainGuide(rec, () => undefined);
   assert.deepEqual(fillFromPlain(whole, rec, () => undefined), { text: whole, filled: 0, items: 6 });
   assert.match(fillFromPlain('nothing useful', rec, () => undefined).text, /^## Summary\nsix files\. Written by Wisdom from the commit's record/);
+  // A model's citation of a call becomes one of its turn; left as it is, the check refuses it.
+  assert.equal(citeTurns('See [t4/c8 fill-session-1], [a1/c2 fill-ses] and [t5 fill-ses].'), 'See [t4 fill-session-1], [a1 fill-ses] and [t5 fill-ses].');
+  assert.match(checkGuide(whole + '\n[t1/c1 fill-ses]\n', rec, () => undefined, () => []).join('\n'), /a guide cites turns, not single calls/);
   // How readers name it.
   assert.equal(writtenBy({ writer: 'claude-haiku-5-5', filled: 5, items: 6 }), 'claude-haiku-5-5 for 1 of 6 items; 5 from the record, no model');
   assert.equal(writtenBy({ writer: 'claude-haiku-5-5' }), 'claude-haiku-5-5');
+});
+
+test('--ignore: whole sessions with a reason; Wisdom lists and counts each, and citing one fails the check', () => {
+  // Ids that share their first 8 characters, as Codex's can within a minute.
+  const A = 'aaaaaaaa-1111', B = 'bbbbbbbb-1111', C = 'bbbbbbbb-2222';
+  const step = (session: string, position: string) => ({ session, position, attribution: 'observed-during-tool', before: null, after: 'h' });
+  const piece = (steps: number[], unexplained = 0) => ({ header: `@@ -${steps.join('')},1 +1,1 @@`, steps, unexplained });
+  const rec = { kind: 'wisdom-commit-record', version: 1, commit: { sha: 'd'.repeat(40), subject: 'work', committedAt: new Date().toISOString(), tree: '' },
+    made: 'commit', madeAt: new Date().toISOString(), wisdomVersion: 'test', steps: [step(A, 't1/c1'), step(A, 't1/c2'), step(B, 't2/c1'), step(C, 't3/c1')],
+    files: [{ path: 'a.ts', operation: 'modify', added: 4, removed: 0, complete: true, chain: [0, 1, 2, 3], pieces: [piece([0]), piece([1, 2]), piece([2]), piece([3], 5)] }],
+    sessions: [A, B, C].map(id => ({ id, harness: 'pi', positions: [] })) } as any;
+  assert.deepEqual(turnItems(rec).map(item => `${item.key} · ${item.label}`), [
+    't1 in session aaaaaaaa · 2 pieces in a.ts', 't2 in session bbbbbbbb-1 · 2 pieces in a.ts', 't3 in session bbbbbbbb-2 · 1 piece in a.ts', 'partly not recorded · 5 lines in a.ts']);
+  const bad: [string[], RegExp][] = [[['aaaaaaaa'], /needs a session and a reason/], [['aaaaaaaa:  '], /needs a session and a reason/], [['aaaaaaaa/t1: x'], /whole sessions/],
+    [['t1: x'], /whole sessions/], [['aaaa: x'], /is not a session of this commit/], [['cccccccc: x'], /is not a session of this commit/], [['bbbbbbbb: x'], /More than one session/],
+    [['aaaaaaaa: x', A + ': y'], /ignored twice/], [[A + ': x', B + ': x', C + ': x'], /must remain/], [['aaaaaaaa: ' + 'x'.repeat(301)], /at most 300/]];
+  for (const [given, error] of bad) assert.throws(() => readIgnored(rec, given), error);
+  // Words that look like a citation or a heading are only the person's words.
+  const ignored = readIgnored(rec, [`${B}: only re-ran tests [t9 zzzzzzzz]\n## Turns`]);
+  assert.deepEqual(ignored, [{ session: B, reason: 'only re-ran tests [t9 zzzzzzzz] ## Turns' }]);
+  assert.equal(notRead(rec, ignored), '\n## Not read\n- bbbbbbbb-1 · worked on 2 of 4 pieces, 1 of them alone · "only re-ran tests [t9 zzzzzzzz] ## Turns" (reason given with the command)\n');
+  const text = plainGuide(rec, () => undefined, ignored);
+  assert.doesNotMatch(text, /t2 in session/);
+  const problems = (given: string) => checkGuide(given, rec, () => undefined, () => [A, B, C], ignored).filter(p => !/session not available/.test(p));
+  assert.deepEqual(problems(text), []);
+  assert.match(problems(text.replace('## Turns', '## Turns\n- note\n  see [t2 bbbbbbbb-1]')).join(), /is left out of this guide/);
+  assert.match(problems(text.replace('worked on 2 of 4', 'worked on 0 of 4')).join(), /is missing under "## Not read"/);
+  assert.deepEqual(problems(text.replace('only re-ran tests', '[redacted]')), [], 'a push may redact the reason');
 });
 
 test('a guide\'s problems read as one line: counted by kind, a few named, the rest said as a number', () => {

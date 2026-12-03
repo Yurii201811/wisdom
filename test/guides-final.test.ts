@@ -10,7 +10,7 @@ import { startDaemon } from '../src/service/daemon.js';
 import { call } from '../src/service/client.js';
 import { commitFiles, FETCHED_RECORDS, policyCommands, readFile, readPolicy, recordRef, resolve, trustCommands, writePolicy } from '../src/team/gitrefs.js';
 import { guideCommit, installHooks } from '../src/team/githooks.js';
-import { setGuides } from '../src/team/guides.js';
+import { modelOn, setModel } from '../src/team/guides.js';
 import { setSync } from '../src/team/relink.js';
 import { plainWritten } from '../src/team/writer.js';
 import { prCheck } from '../src/team/team.js';
@@ -52,14 +52,15 @@ let input = '';
 process.stdin.on('data', chunk => input += chunk);
 process.stdin.on('end', async () => {
   const mode = fs.readFileSync(${JSON.stringify(modeFile)}, 'utf8');
+  fs.writeFileSync(${JSON.stringify(path.join(root, 'prompt'))}, input);
   if (mode === 'fail') process.exit(3);
   if (mode === 'slow') await new Promise(done => setTimeout(done, 5000));
   const n = Number(fs.readFileSync(${JSON.stringify(countFile)}, 'utf8')) + 1;
   fs.writeFileSync(${JSON.stringify(countFile)}, String(n));
-  const items = input.slice(input.indexOf('## Items'), input.indexOf('\\nCommit ')).split('\\n').filter(line => line.startsWith('- '));
-  const out = ['## Summary', 'Guide number ' + n + '.' + (mode === 'secret' ? ' ${SECRET}' : ''), '', '## Items'];
+  const items = input.slice(input.indexOf('## Turns'), input.indexOf('\\nCommit ')).split('\\n').filter(line => line.startsWith('- '));
+  const out = ['## Summary', 'Guide number ' + n + '.' + (mode === 'secret' ? ' ${SECRET}' : ''), '', '## Turns'];
   for (const line of items) {
-    const step = / · (\\S+) in session (\\S+)/.exec(line);
+    const step = /^- (\\S+) in session (\\S+)/.exec(line);
     out.push(line, '  Made here [' + (mode === 'bad' ? 't99/c9' : step[1]) + ' ' + step[2] + '].');
   }
   process.stdout.write(out.join('\\n') + '\\n');
@@ -73,7 +74,7 @@ process.stdin.on('end', async () => {
   const repoId = readPolicy(alice.dir)!.repoId;
   const daemon = await startDaemon(alice.data, 0);
   installHooks(alice.dir, alice.data);
-  if (model) setGuides(alice.data, true);
+  if (model) setModel(alice.data, true);
   trustCommands(alice.data, policyCommands(readPolicy(alice.dir)));
   const { captureId: id } = await openSession(daemon.connection, { harness: 'pi', sessionId: 'alice-session-1', workspaceRoot: alice.dir, source: null });
   const send = (o: unknown) => observeSession(daemon.connection, id, o);
@@ -167,7 +168,9 @@ test('by default no model runs: a plain guide, which passes CI with a warning an
   assert.throws(() => guideCommit(t.alice.data, sha), /so it is final/);
   // Asked for before the push, a model's guide takes the plain one's place.
   const next = await t.commit();
-  guideCommit(t.alice.data, next);
+  guideCommit(t.alice.data, next, { model: true });
+  // and a plain one never takes a passing model's place.
+  assert.throws(() => guideCommit(t.alice.data, next), /a plain one does not replace it/);
   t.push();
   assert.equal(t.summary(t.remote(next)), '1');
 }, 'ok', false));
@@ -293,3 +296,56 @@ test('a push waits for a guide being written, and a second writer is refused mea
   await ended;
   assert.equal(t.summary(t.remote(sha)), '2');
 }));
+
+test('wisdom guide --ignore, plain and by a model: the session is listed with its reason and Wisdom\'s count, kept out of the prompt, and still pushed', { skip: !hasGit }, () => team(async t => {
+  // A second session makes part of the same commit.
+  const { captureId } = await openSession(t.daemon.connection, { harness: 'pi', sessionId: 'noisy-session-2', workspaceRoot: t.alice.dir, source: null });
+  const send = (o: unknown) => observeSession(t.daemon.connection, captureId, o);
+  await send(obs('input', { data: { text: 'NOISY REQUEST' } }));
+  await send(obs('tool_started', { toolCallId: 'n1', toolName: 'edit', data: { input: { path: 'b.ts' } } }));
+  fs.writeFileSync(path.join(t.alice.dir, 'b.ts'), 'new\n');
+  await send(obs('tool_finished', { toolCallId: 'n1', toolName: 'edit', isError: false, data: { content: 'ok' } }));
+  t.alice.git('add', 'b.ts');
+  const sha = await t.commit();
+  assert.match(t.local(sha).guide.text, /NOISY REQUEST/);
+  fs.writeFileSync(path.join(t.alice.data, 'wisdom.json'), '{}');
+  const bin = path.resolve('dist', 'src', 'bin.js');
+  const run = (...args: string[]) => spawnSync(process.execPath, [bin, 'guide', ...args], { cwd: t.alice.dir, encoding: 'utf8', windowsHide: true });
+  const line = /^- noisy-se · worked on 1 of 2 pieces, 1 of them alone · "only tried things" \(reason given with the command\)$/m;
+
+  const plain = run(sha, '--ignore', 'noisy-se: only tried things');
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.equal(t.local(sha).guide.writer, 'Wisdom, no model');
+  assert.match(t.local(sha).guide.text, line);
+  assert.doesNotMatch(t.local(sha).guide.text, /NOISY REQUEST/);
+
+  fs.writeFileSync(path.join(t.root, 'count'), '0');
+  const model = run(sha, '--model', '--ignore', 'noisy-se: only tried things');
+  assert.equal(model.status, 0, model.stderr);
+  assert.match(t.local(sha).guide.writer, /model not named/);
+  assert.deepEqual(t.local(sha).guide.problems, []);
+  assert.match(t.local(sha).guide.text, line);
+  assert.doesNotMatch(fs.readFileSync(path.join(t.root, 'prompt'), 'utf8'), /NOISY REQUEST|noisy-se/);
+
+  // Refused, and nothing changes.
+  const before = resolve(t.alice.dir, recordRef(sha));
+  assert.match(run(sha, '--model', '--ignore', 'noisy-se').stderr, /needs a session and a reason/);
+  assert.match(run(sha, '--model', '--ignore', 'noisy-se/t1: x').stderr, /whole sessions/);
+  assert.match(run('on').stderr, /is now: wisdom guide model enable/);
+  assert.match(run('model').stderr, /enable\|disable/);
+  assert.match(run('model', 'enable', '--model').stderr, /go with wisdom guide <commit>/);
+  assert.equal(resolve(t.alice.dir, recordRef(sha)), before);
+
+  t.push();
+  assert.match(t.remote(sha).guide.text, line);
+  assert.match(execFileSync('git', ['ls-remote', t.origin, 'refs/wisdom/*'], { encoding: 'utf8' }), /\/noisy-session-2$/m);
+  assert.equal(prCheck(t.alice.dir, `${sha}~1..${sha}`).ok, true);
+
+  // The switch, and the name the setting had before 0.6.2.
+  assert.equal(run('model', 'enable').status, 0);
+  assert.equal(modelOn(t.alice.data), true);
+  assert.equal(run('model', 'disable').status, 0);
+  assert.equal(modelOn(t.alice.data), false);
+  fs.writeFileSync(path.join(t.alice.dir, 'wisdom.yaml'), 'version: 1\nguides:\n  on: true\n');
+  assert.equal(modelOn(t.alice.data), true);
+}, 'ok', false));

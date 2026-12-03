@@ -32,7 +32,7 @@ export class CommitWatcher {
     this.lastPoll = now;
     try {
       if (!gitDirs(this.project)) return [];
-      // Wisdom's post-commit hook (team mode, or local `wisdom guide on`) keeps records and has
+      // Wisdom's post-commit hook (team mode, or local `wisdom guide model enable`) keeps records and has
       // guides written, so this stands aside, and every 10 s starts again any job that died.
       if (now - this.hooksCheckedAt > 10_000) {
         this.hooks = postCommitInstalled(this.project); this.hooksCheckedAt = now;

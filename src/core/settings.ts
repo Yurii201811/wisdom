@@ -39,6 +39,8 @@ const schema = z.object({
     dashboard: z.boolean().optional(),
   }).strict().optional(),
   guides: z.object({
+    useModel: z.boolean().optional(),
+    // The name `useModel` had before 0.6.2, still read.
     on: z.boolean().optional(),
     // Passed to `claude --model` as one argument, never through a shell.
     model: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:[\]-]*$/, 'a model name such as claude-haiku-5-5').optional(),
@@ -120,7 +122,8 @@ version: 1
 # share: { secrets: ask }   # share and export always check for keys, tokens, passwords and emails;
 #                           #   then: ask you, redact them all, or keep them
 
-# guides:               # the note a model writes for each commit (on/off: wisdom guide on|off)
+# guides:               # each agent commit's guide
+#   useModel: false     # true: a model writes it; false: plain, from the record (wisdom guide model enable|disable)
 #                       #   in team mode, wisdom-team.yaml decides these four, the same for everyone
 #   model: ${DEFAULT_MODEL}
 #   timeoutSeconds: 150 # give up on one guide after this long
