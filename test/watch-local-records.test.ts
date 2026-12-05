@@ -68,19 +68,26 @@ test('a team file that cannot be read does not stop the watcher keeping a record
 
 test('the watcher stands aside while the post-commit hook will keep the record', { skip: !hasGit }, () => {
   const team = project();
+  const local = project();
+  // A second commit has a parent, so the watcher can keep it. Hooks go in after that commit,
+  // so this test does not start the hook's background job.
+  for (const repo of [team, local]) {
+    fs.writeFileSync(path.join(repo.dir, 'a.txt'), 'two\n');
+    repo.git('add', '-A');
+    repo.git('commit', '-q', '-m', 'next');
+  }
   fs.writeFileSync(path.join(team.dir, 'wisdom-team.yaml'), 'version: 1\nrepoId: watchtest\n');
   installHooks(team.dir, team.data);
-  const teamStore = new ReadStore(team.data);
-  const local = project();
   setModel(local.data, true);
   installHooks(local.dir, local.data);
+  const teamStore = new ReadStore(team.data);
   const localStore = new ReadStore(local.data);
   try {
     const teamHead = team.git('rev-parse', 'HEAD');
     const localHead = local.git('rev-parse', 'HEAD');
-    assert.deepEqual(new CommitWatcher(teamStore, team.data).poll(), []);
+    assert.deepEqual(new CommitWatcher(teamStore, team.data).poll(), [], 'team mode');
     assert.equal(kept(team.dir, teamHead), false, 'team mode: the hook keeps the record');
-    assert.deepEqual(new CommitWatcher(localStore, local.data).poll(), []);
+    assert.deepEqual(new CommitWatcher(localStore, local.data).poll(), [], 'local model guides');
     assert.equal(kept(local.dir, localHead), false, 'local model guides: the hook keeps the record');
   } finally {
     teamStore.close();
