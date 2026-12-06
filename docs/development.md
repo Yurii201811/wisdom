@@ -24,7 +24,7 @@ npm run test:pi      # build, then the Pi integration test (needs an installed P
 npm run test:codex   # installed Codex hook discovery and trust, no model calls
 ```
 
-Run one file after building with `node --test dist/test/ledger.test.js`, and filter with `--test-name-pattern="<regex>"`. No linter is configured.
+Run one file after building with `node --import ./dist/test/env.js --test dist/test/ledger.test.js` (the `--import` keeps the test run off your home folder's list of Wisdom projects), and filter with `--test-name-pattern="<regex>"`. No linter is configured.
 
 - `npm test` checks live reads, exact edit patches, failure side effects, partial native records, continuation of limited responses at a fixed version, positions and error messages, nested calls and subagents, MCP, restart recovery, SQLite persistence, `wisdom doctor`, handoff links, the secret check and share file format, importing and reading shared sessions, cloning, Markdown export, and what the npm package contains.
 - The Pi integration test starts the installed Pi with its agent folder set up as an earlier version's separate login did (handoff and clone still continue such sessions), in an isolated temporary workspace. A local scripted provider drives real file tools and nested calls with no network requests or model spend. It checks that Pi loads the skill from its home, reads while Pi is running, the opened turn, and the mirrored transcript byte for byte. It starts Pi the way `wisdom track pi` does; set `WISDOM_PI_ENTRY` to use another installation.

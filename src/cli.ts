@@ -28,6 +28,8 @@ import { modelOn, setModel } from './team/guides.js';
 import { problemSummary, writtenBy } from './team/plain.js';
 import { serveMcp } from './service/mcp.js';
 import { findDataDir, marker, movedFrom } from './core/paths.js';
+import { rememberProject } from './core/projects.js';
+import { deleteRecordings, disconnectProject, stopService, uninstall } from './setup/uninstall.js';
 import { writeJson } from './storage/ledger.js';
 import { launchPi, piCommand } from './harnesses/pi/launch.js';
 import { launchClaudeCode } from './harnesses/claude-code/launch.js';
@@ -46,6 +48,10 @@ Set up
                                   --claude-bin, --codex-bin FILE, --pi-entry FILE: another install
   wisdom disconnect               Stop recording here, taking out what connect added (in a team
                                   repo, Wisdom's git hooks too); recordings are kept
+                                  --delete: then delete this project's recordings, after a yes
+  wisdom uninstall                Undo Wisdom in every project on this machine: stop, disconnect,
+                                  and, after a yes, delete recordings. Run it before removing
+                                  Wisdom itself; it prints that last step
   wisdom doctor                   Check that everything is working
   wisdom.yaml                     Your settings for the project: connect writes it, with every
                                   default; change a line to change one
@@ -148,7 +154,7 @@ async function main(): Promise<void> {
       data: { type: 'string' }, port: { type: 'string' }, cwd: { type: 'string' }, 'pi-entry': { type: 'string' },
       help: { type: 'boolean' }, version: { type: 'boolean' }, capture: { type: 'string' }, commit: { type: 'string' }, remote: { type: 'string' }, range: { type: 'string' }, from: { type: 'string' }, at: { type: 'string' },
       'claude-bin': { type: 'string' }, 'no-dashboard': { type: 'boolean' }, 'commit-map': { type: 'string' }, out: { type: 'string' }, redact: { type: 'boolean' }, 'keep-secrets': { type: 'boolean' }, json: { type: 'boolean' }, 'codex-bin': { type: 'string' }, 'trust-all-hooks': { type: 'boolean' }, source: { type: 'string' },
-      public: { type: 'boolean' }, main: { type: 'string' }, model: { type: 'boolean' }, ignore: { type: 'string', multiple: true }, local: { type: 'boolean' }, team: { type: 'boolean' },
+      public: { type: 'boolean' }, main: { type: 'string' }, model: { type: 'boolean' }, ignore: { type: 'string', multiple: true }, local: { type: 'boolean' }, team: { type: 'boolean' }, delete: { type: 'boolean' },
       // Read only to say they are gone.
       'separate-login': { type: 'boolean' }, emit: { type: 'boolean' },
     } });
@@ -160,7 +166,7 @@ async function main(): Promise<void> {
   // Started by `wisdom ask`, in a process of its own: runs one background harness.
   if (command === 'handoff-run') { if (first) await runBackgroundHarness(first); return; }
   const options: Record<string, string[]> = {
-    connect: ['cwd', 'port', 'pi-entry', 'claude-bin', 'codex-bin'], disconnect: ['cwd'],
+    connect: ['cwd', 'port', 'pi-entry', 'claude-bin', 'codex-bin'], disconnect: ['cwd', 'delete'], uninstall: ['cwd'],
     daemon: ['cwd', 'port', 'no-dashboard'], view: ['cwd', 'port', 'local', 'team'], commits: ['cwd', 'public', 'main', 'out', 'remote'], doctor: ['cwd', 'json'], mcp: ['cwd', 'port'],
     handoff: ['cwd', 'port', 'source', 'pi-entry', 'claude-bin', 'codex-bin', 'trust-all-hooks'],
     ask: ['cwd', 'port', 'source', 'claude-bin', 'codex-bin', 'trust-all-hooks'],
@@ -194,6 +200,12 @@ async function main(): Promise<void> {
   const port = values.port === undefined ? undefined : Number(values.port);
   if (port !== undefined && (!Number.isInteger(port) || port < 0 || port > 65535)) throw new Error('--port needs a number from 0 to 65535.');
   if (command === 'connect') { await connectProject(path.resolve(values.cwd ?? process.cwd()), values, port); return; }
+  // Every project on this machine's list, and the one it runs in: needs no data folder here.
+  if (command === 'uninstall') {
+    const here = findDataDir(path.resolve(values.cwd ?? process.cwd()));
+    process.exitCode = await uninstall(setupIO(), here ? path.dirname(here) : undefined);
+    return;
+  }
   // These work in any git checkout, with no data folder: CI, and the team's deployed page.
   if ((command === 'check' || command === 'team' && first === 'check') && values.range) {
     if (command === 'team' && positionals.length > 2) throw new Error('Use: wisdom team check --range <base>..<head>');
@@ -262,17 +274,20 @@ async function main(): Promise<void> {
   const found = explicit ? path.resolve(explicit) : findDataDir(start);
   if (!found) throw new Error(`${start} is not inside a Wisdom project. Run: wisdom connect`);
   const dataDir = found;
+  // On this machine's list of Wisdom projects, for wisdom uninstall: a project set up before the
+  // list existed joins it here (policy 5.36). Not by doctor, which changes nothing.
+  if (command !== 'doctor') rememberProject(path.dirname(dataDir));
   if (command === 'disconnect') {
-    const project = path.dirname(dataDir);
-    const was = disconnect(dataDir);
-    markDisconnected(dataDir, true);
-    console.log(`Wisdom is disconnected from ${project}: its hooks and reading skill are out of the project's settings${was.length ? ` (${was.map(harness => names[harness]).join(', ')})` : ''}. Your recordings are kept.`);
     // Wisdom's git hooks go too: in a team repo they send sessions with each push.
-    try {
-      const removed = removeHooks(project);
-      if (removed.length) console.log(`Wisdom's git hooks are removed (${removed.join(', ')}): your pushes send no sessions from here. wisdom connect sets them up again.`);
-      if (readPolicy(project) && setSync(project, false).changed) console.log('Wisdom\'s two lines in the remote\'s fetch list (.git/config) are removed too.');
-    } catch { /* no git here: there were no git hooks */ }
+    for (const line of disconnectProject(dataDir)) console.log(line);
+    if (!values.delete) return;
+    const yes = await setupIO().ask.yes('Delete this project\'s recordings too? Its .wisdom/ folder and wisdom.yaml go for good, and with them any session you have not pushed to a team. Your agents\' own session files stay.', false);
+    if (yes === undefined) { console.log('Recordings kept: deleting them needs a yes from a person at a terminal. Run wisdom disconnect --delete there.'); process.exitCode = 1; return; }
+    if (!yes) { console.log('Recordings kept.'); return; }
+    await stopService(dataDir);
+    const error = deleteRecordings(path.dirname(dataDir));
+    console.log(error ? `Recordings not deleted: ${error}. Stop what uses them, then run wisdom disconnect --delete again.` : `Recordings deleted: ${dataDir} and ${SETTINGS_FILE}.`);
+    if (error) process.exitCode = 1;
     return;
   }
   if (command === 'doctor') {
@@ -371,15 +386,8 @@ function commitsLine(state: any): string {
 
 /** Stopping something already stopped is not a failure, and "stopped" is only said once it is. */
 async function stopDaemon(dataDir: string): Promise<void> {
-  const file = path.join(dataDir, 'daemon.json');
-  if (!fs.existsSync(file)) { console.log('Wisdom is not running.'); return; }
-  try { await call(connectionAt(dataDir), '/stop', {}); }
-  catch (error) {
-    if (error instanceof Error && error.message.includes('not answering')) { console.log('Wisdom is not running.'); return; }
-    throw error;
-  }
-  for (let attempt = 0; attempt < 50 && fs.existsSync(file); attempt++) await new Promise(resolve => setTimeout(resolve, 100));
-  console.log(fs.existsSync(file) ? 'Wisdom is stopping.' : 'Wisdom stopped.');
+  const state = await stopService(dataDir);
+  console.log(state === 'not running' ? 'Wisdom is not running.' : state === 'stopped' ? 'Wisdom stopped.' : 'Wisdom is stopping.');
 }
 
 /** The daemon's first port is 7434, or wisdom.yaml's daemon.port, with Usage on the next and
@@ -427,6 +435,7 @@ function makeProject(project: string): { dataDir: string; fresh: boolean; settin
   fs.mkdirSync(dataDir, { recursive: true });
   if (fresh) writeJson(path.join(dataDir, marker), { project, createdAt: new Date().toISOString() });
   ignoreDataFolder(project);
+  rememberProject(project);
   const excluded = ignoreSettingsFile(project);
   const written = writeSettings(project, promptsShown());
   const settings = written === 'written' ? `Settings: ${SETTINGS_FILE}, every default shown and commented out.${excluded ? ' Git ignores it.' : ''}`

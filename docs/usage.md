@@ -5,7 +5,8 @@
 | Command | What it does |
 | --- | --- |
 | `wisdom connect` | Set Wisdom up in this project (see [setting up](#setting-up)): every installed agent, plain `claude`, `codex` and `pi` started here, records, with your own login: Wisdom's hook and reading skill in the project's own settings, kept out of git. Running it again asks again, with your current choices as the defaults, picks up an agent installed since, and repairs everything. See [how recording works](#how-recording-works). |
-| `wisdom disconnect` | Take out exactly what `connect` added, and in a team repo Wisdom's git hooks too, which no command then puts back until you connect again. Recordings are kept. |
+| `wisdom disconnect` | Take out exactly what `connect` added, and in a team repo Wisdom's git hooks too, which no command then puts back until you connect again. Recordings are kept; `--delete` then deletes this project's, after a yes. |
+| `wisdom uninstall` | Undo Wisdom in every project on this machine: stop its service, disconnect, and after a yes delete recordings. Run it before `npm uninstall -g @oqura/wisdom`. See [uninstall](installation.md#uninstall). |
 | `wisdom handoff <harness\|session-id> [--source <session-id>]` | Continue the work in a new session of any harness, or an existing session, opened in this terminal; it reads another session first. See [handing work on](#handing-work-on). |
 | `wisdom ask <claude\|codex\|session-id> "…"` | The same in the background, reading only: its reply is printed, with the command that continues that session. See [asking a session](#asking-a-session). |
 | `wisdom share <session>...` | A file for a teammate who has Wisdom (they read it with `wisdom import`), after a check for secrets. See [sharing a session](#sharing-a-session). |

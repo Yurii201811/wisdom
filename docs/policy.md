@@ -80,7 +80,8 @@ Every harness is an adapter; none is central.
   entries, never edits a file git tracks, and `wisdom disconnect` takes out exactly what it
   added. Logins are never copied: a harness's refresh tokens can be single-use, so a copy
   would log the person out of their own tool. Wisdom never edits a user's global
-  configuration, and it watches without controlling how the harness runs its sessions
+  configuration (its one file outside projects is its own list of them,
+  `~/.wisdom-projects.json`, for `wisdom uninstall`), and it watches without controlling how the harness runs its sessions
   (forks, branches, worktrees are the harness's own). Sessions an earlier version recorded
   in a home of Wisdom's own (`.wisdom/harnesses/<name>/home/`) stay readable, and
   `handoff`/`clone` continue them there; a project's copy of the hook stands aside in such a

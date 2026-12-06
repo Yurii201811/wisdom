@@ -14,7 +14,7 @@ Node >= 24 required. On Windows PowerShell use `npm.cmd` if script execution is 
 npm.cmd ci
 npm.cmd run build          # tsc -> dist/ (tests run from dist, so always build first)
 npm.cmd run check          # type-check only
-npm.cmd test               # build + node --test dist/test/*.test.js
+npm.cmd test               # build + node --import ./dist/test/env.js --test dist/test/*.test.js
 npm.cmd run test:pi        # build + Pi integration (needs installed Pi; WISDOM_PI_ENTRY overrides)
 npm.cmd run test:codex     # installed CLI hook discovery/trust check; no model calls
 npm.cmd run wisdom -- daemon start|status|stop|run
@@ -36,7 +36,7 @@ npm.cmd run commits:sample; npm.cmd run commits:dev           # the Commits app 
 npm.cmd pack                                                   # the package users install (prepack builds code and dashboard)
 ```
 
-Run a single test file (after building): `node --test dist/test/ledger.test.js`. Filter by name: add `--test-name-pattern="<regex>"`.
+Run a single test file (after building): `node --import ./dist/test/env.js --test dist/test/ledger.test.js` (env.js points `WISDOM_HOME` at a temporary folder, so tests never write `~/.wisdom-projects.json`). Filter by name: add `--test-name-pattern="<regex>"`.
 
 There is no linter configured. Compiled output lives in `dist/` (tests import from there, not `src/`), so stale `dist/` can mask source changes.
 

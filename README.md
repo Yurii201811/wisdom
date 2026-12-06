@@ -99,6 +99,7 @@ Details in [how recording works](docs/usage.md#how-recording-works).
 | `wisdom commits deploy` | Set up Commits for the whole team, from your git remote, behind a GitHub sign-in (`wisdom view commits --team` prints its address) |
 | `wisdom team check --range A..B` | In CI: each agent commit has a guide and its sessions are pushed |
 | `wisdom doctor` | Check the setup and print the fix for each problem |
+| `wisdom uninstall` | Undo Wisdom in every project, before `npm uninstall -g` (see [uninstall](docs/installation.md#uninstall)) |
 | `wisdom disconnect` | Stop recording a connected project; recordings are kept |
 
 Full reference in [usage](docs/usage.md).

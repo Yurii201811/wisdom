@@ -40,9 +40,9 @@
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc",
     "check": "tsc --noEmit",
-    "test": "npm run build && node --test dist/test/*.test.js",
-    "test:pi": "npm run build && node --test dist/test/pi.integration.js",
-    "test:codex": "npm run build && node --test dist/test/codex.integration.js",
+    "test": "npm run build && node --import ./dist/test/env.js --test dist/test/*.test.js",
+    "test:pi": "npm run build && node --import ./dist/test/env.js --test dist/test/pi.integration.js",
+    "test:codex": "npm run build && node --import ./dist/test/env.js --test dist/test/codex.integration.js",
     "wisdom": "node dist/src/cli.js",
     "dashboard:install": "npm --prefix dashboard ci",
     "dashboard:build": "npm --prefix dashboard run build && node scripts/bundle-dashboard.mjs",
