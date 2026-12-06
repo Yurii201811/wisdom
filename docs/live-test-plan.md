@@ -73,7 +73,7 @@ On Windows PowerShell with scripts blocked, use `wisdom.cmd` and `npm.cmd`.
 | A pushed session | `git fetch origin <ref>:refs/proof/s`, then `git show refs/proof/s:meta.json`; the share file is gzip, so search it after unpacking. Delete the ref afterwards: `git update-ref -d refs/proof/s` |
 | Hooks | `ls .git/hooks` (Wisdom's start with `# wisdom`; your own become `<name>.pre-wisdom`) |
 | Commit jobs | `.wisdom/jobs/` while one runs; `.wisdom/jobs.log`, one line per job (in PowerShell 5.1 read it with `Get-Content -Encoding utf8`) |
-| Health | `wisdom doctor`; the health button in Usage (`wisdom usage`) |
+| Health | `wisdom doctor`; the health button in Usage (`wisdom view usage`) |
 
 Read the proof yourself rather than trusting a summary line. For secrets, check the unpacked
 share file and also count the `[redacted …]` markers: zero findings in an empty or wrong file
@@ -85,14 +85,14 @@ proves nothing.
 | --- | --- | --- |
 | `.wisdom/wisdom.json`, `ledger.sqlite` | The project marker; every record (inputs, calls, file changes, gaps) | Never |
 | `.wisdom/harnesses/<harness>/<session>/` | A byte copy of the agent's transcript, payloads by hash | Never |
-| `.wisdom/harnesses/<harness>/home/` | The agent's home for `wisdom track` (holds its login) | Never |
+| `.wisdom/harnesses/<harness>/home/` | An agent's separate home from before 0.6.3 (holds its login), if any | Never |
 | `.wisdom/daemon.json`, `daemon.log`, `spool/` | The running daemon; events kept while it was down | Never |
-| `wisdom.yaml` | `guides: useModel: true/false` from `wisdom guide model enable/disable` (git ignores it) | Never |
+| `wisdom.yaml` | `guides: useModel: true/false` from `wisdom guide model on/off` (git ignores it) | Never |
 | `.wisdom/jobs/`, `jobs.log` | A commit's record and guide job while it runs; its result line | Never |
 | `.wisdom/recorder.json` | A random ID naming your sessions on the remote | Its ID, in ref names |
 | `.wisdom/shared/`, `team-imports.json` | Teammates' sessions, read-only | Never |
 | `.git/info/exclude` | Keeps `.wisdom/` and `wisdom connect`'s files out of git | Never |
-| `.git/hooks/` | Team mode: `prepare-commit-msg`, `post-commit`, `pre-push`. Local mode with `wisdom guide model enable`: `post-commit` only | Never |
+| `.git/hooks/` | Team mode: `prepare-commit-msg`, `post-commit`, `pre-push`. Local mode with `wisdom guide model on`: `post-commit` only | Never |
 | The commit message | `Wisdom-Record: r-…` (team mode only) | With the commit |
 | `refs/wisdom/records/<commit>` | The record: pieces, steps, window, a guide | Team mode: on push, redacted |
 | `refs/wisdom/sessions/<recorder>/<session>` | `session.wisdom-share` (redacted) and `meta.json`, one version per push | Team mode: on push |
@@ -104,9 +104,10 @@ proves nothing.
 
 | # | Do | Proof | You should see |
 | --- | --- | --- | --- |
-| 1.1 | In alice: `wisdom init` | `ls .wisdom`; `git status`; `.git/info/exclude`; `ls .git/hooks` | `.wisdom/` with `wisdom.json`, `ledger.sqlite`, `harnesses/*/home`; `git status` clean; an exclude block naming `.wisdom/`; `.gitignore` unchanged; no Wisdom hooks |
-| 1.2 | `wisdom connect` | `git status`; `.claude/settings.local.json` | Still clean; the settings name Wisdom's hook with `project` at the end |
-| 1.3 | `wisdom track claude`, `track codex`, `track pi`; one small edit each | `wisdom glance` | Three sessions, three harnesses. Codex's first `/hooks` review session may appear as an empty fourth: expected |
+| 1.1 | In alice: `wisdom connect`; press Enter at each question | The questions; `ls .wisdom`; `git status`; `.git/info/exclude`; `ls .git/hooks` | No question about agents; `Share sessions with a team through this repo?` with `1. No, just me: nothing leaves this machine (recommended)`; `.wisdom/` with `wisdom.json`, `ledger.sqlite`; `git status` clean; an exclude block naming `.wisdom/`; `.gitignore` unchanged; no Wisdom hooks |
+| 1.2 | `.claude/settings.local.json`; commit a `.codex/hooks.json`, then `wisdom connect` | `git status`; the settings; the Codex line | Still clean; the settings name Wisdom's hook with `project` at the end; Codex `not recorded: git tracks .codex/hooks.json …`, nothing written into it (`git rm --cached` it afterwards). Set `harnesses: { claude: false }` in `wisdom.yaml` and run `wisdom connect`: Claude Code `off in wisdom.yaml (harnesses), so not recorded`, its hook taken out; remove the line and connect again to put it back |
+| 1.2b | `wisdom init`; `wisdom track claude`; `wisdom resume x`; `wisdom connect --separate-login` | Output | Each says it is gone and what to do instead (connect; start the agent as always; its own resume) |
+| 1.3 | Plain `claude`, `codex`, `pi` in the project; one small edit each; then quit and resume each (`claude --resume <id>`, `codex resume <id>`, `pi --resume`) and make one more edit | `wisdom glance` | Three sessions, three harnesses, each one record with a gap and two turns; the glance's `resume with:` line names the agent's own command |
 | 1.4 | `wisdom glance <id>`; `wisdom open t1/c1 --capture <id>` | Output | The turn, the call, its patch |
 | 1.5 | Ask an agent to read the last session with `wisdom glance` | `wisdom glance <that agent's session>` | `read Wisdom · N calls · C characters returned, about T tokens` |
 | 1.6 | `wisdom doctor`; Usage's health button | Output; the popup | No problems |
@@ -146,24 +147,24 @@ guide · plain, built from the record now, no model · derived, not evidence · 
 | 2.14 | `glance --commit HEAD` twice on a 2.1 commit | Both outputs; the record's version count | The same guide; still one version (reading writes nothing) |
 | 2.15 | `wisdom guide HEAD --model` (a model guide on request) | Output; the record; `ls-remote` | `Guide written by claude-haiku-5-5 … it passed Wisdom's check`, `Kept in refs/wisdom/records/<sha>, on this machine only`; glance shows it instead of the plain one; nothing on the remote |
 | 2.16 | `wisdom guide <commit> --model` on (a) a commit from before Wisdom ran, (b) a hand-edit commit, (c) a commit whose session you deleted | Output | (a) `No record was kept …`; (b) `… has no recorded agent work …`; (c) `No guide written: the guide must read session …`. No model is called |
-| 2.17 | `wisdom guide model enable` in local mode | Output; `.git/hooks`; `wisdom.yaml`; `git status` | Only a `post-commit` hook; `guides: useModel: true`; messages unchanged, nothing pushed |
+| 2.17 | `wisdom guide model on` in local mode | Output; `.git/hooks`; `wisdom.yaml`; `git status` | Only a `post-commit` hook; `guides: useModel: true`; messages unchanged, nothing pushed |
 | 2.18 | With guides on: an agent edits, you commit, then `git push` | The message; `jobs.log`; the record; `ls-remote` | No `Wisdom-Record:`; a `jobs.log` line with writer seconds and cost; the guide in the record; the push sends no Wisdom refs |
-| 2.19 | On a throwaway branch: track a `.husky/` folder, `git config core.hooksPath .husky`, `wisdom guide model enable` | Output; `git status` | Refuses to write into the tracked folder and prints the `post-commit` line to add. Then `git config --unset core.hooksPath` (it affects every branch) and delete the branch |
-| 2.20 | `wisdom guide model disable` in local mode; an agent edits; commit | Output; hooks; glance | The hook removed; the plain guide again; earlier model guides kept |
+| 2.19 | On a throwaway branch: track a `.husky/` folder, `git config core.hooksPath .husky`, `wisdom guide model on` | Output; `git status` | Refuses to write into the tracked folder and prints the `post-commit` line to add. Then `git config --unset core.hooksPath` (it affects every branch) and delete the branch |
+| 2.20 | `wisdom guide model off` in local mode; an agent edits; commit | Output; hooks; glance | The hook removed; the plain guide again; earlier model guides kept |
 
 ## 3. Team mode setup
 
 | # | Do | Proof | You should see |
 | --- | --- | --- | --- |
-| 3.1 | `wisdom team init`; commit and push `wisdom-team.yaml` | The file | `version`, a `repoId`, `remote: origin` |
-| 3.2 | `wisdom init` in alice and bob | Output; `.git/hooks` | `Wisdom's git hooks are in …`; three hooks |
-| 3.3 | `wisdom team hooks off`; add your own `.git/hooks/post-commit` (`echo mine`); `wisdom team hooks on`; commit | Output; hooks; the commit | `your own post-commit still runs first`; yours kept as `post-commit.pre-wisdom`; `mine` printed; the commit still gets its `Wisdom-Record:` line and record |
-| 3.4 | On branch `husky`: tracked `.husky/`, `core.hooksPath .husky`, `wisdom team hooks on` | Output; `git status` | Refuses; prints the three lines to add; `.husky/` untouched. Unset `core.hooksPath` afterwards |
-| 3.5 | `wisdom team hooks off`, then `on` | Hooks | Removed; then installed again with your own hook still chained |
+| 3.1 | `wisdom connect`, answer "Yes, I maintain this repo"; commit and push `wisdom-team.yaml` | The file | `version`, a `repoId`, `remote: origin` |
+| 3.2 | `wisdom connect` in alice and bob | Output; `.git/hooks` | No question about sharing: `! This repo is in team mode: the sessions behind your commits are pushed with them, …`; then `Bring teammates' records when you git pull? … (Y/n, recommended: yes)`; `Wisdom's git hooks are in …`; four hooks |
+| 3.3 | `wisdom disconnect`; add your own `.git/hooks/post-commit` (`echo mine`); `wisdom connect`; commit | Output; hooks; the commit | Disconnect: `Wisdom's git hooks are removed …`. Connect: `your own post-commit still runs first`; yours kept as `post-commit.pre-wisdom`; `mine` printed; the commit still gets its `Wisdom-Record:` line and record |
+| 3.4 | On branch `husky`: tracked `.husky/`, `core.hooksPath .husky`, any `wisdom` command | Output; `git status` | One line: `… could not be set up here …` with the lines to add; `.husky/` untouched. Unset `core.hooksPath` afterwards |
+| 3.5 | Delete `.git/hooks/pre-push`; `wisdom glance`. Then `wisdom team hooks off`. Then `wisdom disconnect`, `wisdom glance`, `wisdom connect` | Output; hooks | `… were missing or out of date here (pre-push), so they are set up again …`; `wisdom team hooks is gone: …`; after disconnect no hooks and glance says nothing about them; connect puts them back with your own hook still chained |
 
 ## 4. Commit, record and guide (a real model)
 
-Model guides are off by default: run `wisdom guide model enable` first.
+Model guides are off by default: run `wisdom guide model on` first.
 
 The record shortlists the sessions that made the commit and each one's window. Then Claude Haiku,
 through your Claude Code, with Wisdom's read-only `ledger` tool as its only tool, reads those
@@ -175,18 +176,18 @@ exists, belongs to one of the commit's sessions and sits inside its window.
 | 4.1 | A Claude Code agent edits and **commits itself** | The commit returns at once; the message; `.wisdom/jobs/`; `jobs.log` after a minute | `Wisdom-Record: r-…`; a job file, then gone; `job · record kept · guide by claude-haiku-5-5 via Claude Code, reading the sessions' windows, check passed, writer N s, $0.00NN` |
 | 4.2 | Read the guide | `glance --commit HEAD` | A summary, one item per piece, citations as `[t3/c2 …]` or `[t2 …]`. Judge by hand: right, plain, nothing invented |
 | 4.3 | Time and cost | `jobs.log` | Write down seconds and cost per guide, for a one-turn window and a long one |
-| 4.4 | The writer's own run, with an agent started by `wisdom track claude` and one from your own terminal | `wisdom glance` before and after; wait 3 minutes | No new session from the writer |
+| 4.4 | The writer's own run, with an agent started from your own terminal | `wisdom glance` before and after; wait 3 minutes | No new session from the writer |
 | 4.5 | A Codex agent commits; a Pi agent commits | Each record | Same as 4.1 |
 | 4.6 | **You** commit an agent's edit | The record | A guide too |
 | 4.7 | You commit only your own edit | The record; `jobs.log` | `not recorded`; `no guide (no agent work)` |
-| 4.8 | `wisdom guide model disable`; an agent commits | `jobs.log`; glance | `guide by Wisdom, no model` in about a second; each turn `Made in … Asked: …` |
+| 4.8 | `wisdom guide model off`; an agent commits | `jobs.log`; glance | `guide by Wisdom, no model` in about a second; each turn `Made in … Asked: …` |
 | 4.9 | Set `"guides": { "command": "codex exec --skip-git-repo-check -" }` in `wisdom-team.yaml`; an agent edits; commit | `jobs.log`; glance | `guide by codex exec --skip-git-repo-check - (model not named)`; no cost shown (only Claude Code reports one). The switch and writer are fixed when you commit, so restoring the file right after is safe |
 | 4.10 | In a terminal without `claude` on PATH, a Pi agent edits; commit | glance | `guide · none: no guide writer: Claude Code is not installed and wisdom-team.yaml names no guides.command`. Do not run `wisdom connect` in that terminal |
 | 4.11 | `git commit --amend`; rebase a branch | Message; records | The same `Wisdom-Record:` line; a new record under each new hash |
 | 4.12 | Three commits in a row in one agent turn | `.wisdom/jobs/`; `jobs.log` | Three `job ·` lines; three records with guides |
 | 4.12b | The agent's last action is a commit; exit the agent at once | `jobs.log` after a minute | The record and guide arrive anyway; a job that died is retried (`attempt 2`) |
 | 4.13 | **A reason in an earlier turn.** t1 states a rule with no edit ("discounts never exceed 50%, a client requirement"); t2 asks for the cap without saying why; commit | glance | The window holds t1–t2; the guide gives the reason and cites `[t1 …]` |
-| 4.14 | The same with `wisdom guide model disable` | glance | The plain guide lacks the reason: the gap the model closes |
+| 4.14 | The same with `wisdom guide model off` | glance | The plain guide lacks the reason: the gap the model closes |
 | 4.15 | Session X (Codex) only discusses; session Y (Claude) implements; commit | The record | Only Y is listed (known limit: one session per task) |
 | 4.16 | **Where the agent departed.** t1: a question the agent answers; t2: ask for a comment that is wrong (it should correct you); t3: `npm test`; commit | glance | A `## Beyond the edits` section: the departure from the request, the reason from t1, and the test result |
 
@@ -199,7 +200,7 @@ exists, belongs to one of the commit's sessions and sits inside its window.
 | 5.2 | Check the remote | `git ls-remote origin "refs/wisdom/*"` | `refs/wisdom/<repo-id>/records/<sha>` and `…/sessions/<recorder>/<session>` |
 | 5.3 | What exactly was sent | `meta.json` of a pushed session | Harness, recorder, your git name and email with `"basis": "git config"`, `redactions` (distinct values); one commit per pushed version |
 | 5.4 | Put a fake key (`sk-test-` and 20+ letters) and `DB_PASSWORD=fake…` in a prompt; commit; push | The unpacked share file; the pushed record; `wisdom open` locally | Neither value on the remote, `[redacted by sender: …]` in their place; your local session keeps them. Note what the host's own secret scanning says |
-| 5.4b | The same with `wisdom guide model disable` (the plain guide quotes the request) | The pushed record | The quoted request is redacted too |
+| 5.4b | The same with `wisdom guide model off` (the plain guide quotes the request) | The pushed record | The quoted request is redacted too |
 | 5.5 | Set `"check": "node -e process.exit(1)"`; an agent edits; commit; push | Output; `ls-remote` | The push goes through and names the session that stayed home with a short cause; the record is sent. Remove the check and push again: the session goes |
 | 5.6 | In bob: `git pull`; `wisdom team fetch` | Output; `wisdom glance` | `N teammate sessions updated`; Alice's sessions listed as shared |
 | 5.7 | Bob: `glance --commit <alice's sha>`; open a step; open the 5.4 session | Output | Steps without `(session not available)`; `[redacted …]` where Alice typed the key |
@@ -221,7 +222,7 @@ workflow instead (`npm install -g ./<file>.tgz`): never publish a test version.
 | 6.3 | A guide-off agent commit (4.8) | The check | Green, with a warning: `guide by Wisdom, no model` |
 | 6.3b | An agent commit with no writer (4.10) | The check | Red: `agent work without a guide (no guide writer …)` |
 | 6.4 | An agent commit whose session stayed home (5.5) | The check | Red: `session … is not on origin` |
-| 6.5 | A commit made with `wisdom team hooks off` | The check | `no record: …`, not counted as red |
+| 6.5 | A commit made after `wisdom disconnect` | The check | `no record: …`, not counted as red |
 | 6.6 | **Squash merge** | On main: `git log -1 --format=%B`; `glance --commit HEAD` | The body keeps `Wisdom-Record:`; `its message carries N recorded commits`, each under `── carried:` |
 | 6.7 | Merge commit; rebase merge | `glance --commit HEAD^2`; `glance --commit HEAD` | The PR's commit has its own record; the rebased one carries the original |
 
@@ -265,7 +266,7 @@ confirm Wisdom's own guess. Count right, wrong, and `not recorded` that should h
 - **Ask for a change that is not already there.** An agent that finds the comment already written
   changes nothing, and the commit then has nothing in it.
 - **One terminal with `claude` taken off PATH** stays that way until closed. Do not run
-  `wisdom connect` or `wisdom track claude` in it.
+  `wisdom connect` in it.
 - **Pasted terminal output wraps,** so words can look joined. Check a suspected typo in the code
   before reporting it.
 - **`core.hooksPath` applies to the whole repository.** Unset it after 2.19 and 3.4, or no hook runs.

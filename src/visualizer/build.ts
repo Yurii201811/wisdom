@@ -61,6 +61,9 @@ export interface BuildInput {
   repository?: string;
   wisdomVersion: string;
   now?: Date;
+  /** Local: this machine's recorder ID (none until it made a record) and the team's deletion list,
+   * so a teammate's session not fetched here reads as that, not as missing. */
+  here?: { recorder?: string; deleted: Set<string> };
 }
 
 // The contract writes the link kinds out for the browser; these fail to compile if they drift from links.ts.
@@ -100,14 +103,16 @@ const initials = (name: string) => (name.match(/[A-Za-z0-9]+/g) ?? ['?']).slice(
 
 const ATTENTION = new Set<C.ReasonCode>(['session-missing', 'record-missing', 'order-link', 'no-guide', 'guide-problems', 'step-changed']);
 const LOOK = new Set<C.ReasonCode>(['outside-step', 'two-sessions']);
-const rank = (code: C.ReasonCode) => ATTENTION.has(code) ? 0 : LOOK.has(code) ? 1 : 2;
+/** Said, never a status: the remote's state, not a fault. */
+const SAID = new Set<C.ReasonCode>(['session-not-fetched']);
+const rank = (code: C.ReasonCode) => ATTENTION.has(code) ? 0 : LOOK.has(code) ? 1 : SAID.has(code) ? 3 : 2;
 
 /** The worst reason decides; reasons come worst first, each said once. */
 export function verdict(reasons: C.Reason[]): C.Verdict {
   const seen = new Set<string>();
   const unique = reasons.filter(reason => { const key = JSON.stringify(reason); if (seen.has(key)) return false; seen.add(key); return true; });
   unique.sort((a, b) => rank(a.code) - rank(b.code));
-  const worst = unique[0];
+  const worst = unique.find(reason => !SAID.has(reason.code));
   const status: C.Status = !worst ? 'good' : ATTENTION.has(worst.code) ? 'attention' : LOOK.has(worst.code) ? 'look' : 'none';
   return { status, reasons: unique };
 }
@@ -209,15 +214,21 @@ export function buildData(input: BuildInput): Map<string, unknown> {
       for (const s of record.sessions) {
         const here = evidence.session(s.id);
         const key = keyOf(s);
-        if (!here) reasons.push({ code: 'session-missing', session: key });
-        if (!named.some(n => n.key === key)) named.push({ key, id: s.id, harness: here?.harness ?? s.harness, person: info.author, present: !!here, ...(s.turns ? { turns: s.turns } : {}) });
+        // Local: a teammate's session (another recorder's, not deleted) that is not here was not fetched.
+        const notFetched = !here && !!input.here && !!s.recorder && s.recorder !== input.here.recorder && !input.here.deleted.has(`${s.recorder}/${refSafe(s.id)}`);
+        if (!here) reasons.push({ code: notFetched ? 'session-not-fetched' : 'session-missing', session: key });
+        const flag = notFetched ? { notFetched: true as const } : {};
+        if (!named.some(n => n.key === key)) named.push({ key, id: s.id, harness: here?.harness ?? s.harness, person: info.author, present: !!here, ...flag, ...(s.turns ? { turns: s.turns } : {}) });
         if (standIn) continue;
         const summary = sessions.get(key) ?? { key, id: s.id, harness: here?.harness ?? s.harness, person: info.author, title: here?.title ?? '',
-          turns: here?.turns ?? 0, commits: [], lastActiveAt: here?.lastActiveAt ?? info.committedAt, path: sessionPath(key) };
+          turns: here?.turns ?? 0, commits: [], lastActiveAt: here?.lastActiveAt ?? info.committedAt, path: sessionPath(key), ...flag };
         if (!summary.commits.includes(sha)) summary.commits.push(sha);
         if (info.committedAt > summary.lastActiveAt) summary.lastActiveAt = info.committedAt;
         sessions.set(key, summary);
       }
+      // A citation of a session not fetched here cannot be checked yet: that is not a guide problem.
+      const unfetched = record.sessions.some(s => named.find(n => n.id === s.id)?.notFetched);
+      const guideProblems = (text: string) => evidence.guide(text, record).filter(problem => !(unfetched && problem.endsWith(': session not available')));
       const states = record.steps.map(step => evidence.step(step));
       record.steps.forEach((step, k) => {
         const s = record.sessions.find(x => x.id === step.session);
@@ -249,13 +260,13 @@ export function buildData(input: BuildInput): Map<string, unknown> {
       if (agentWork(record)) {
         if (!record.guide) reasons.push({ code: 'no-guide', ...(record.guideMissing ? { detail: record.guideMissing } : {}) });
         else {
-          const problems = evidence.guide(record.guide.text, record);
+          const problems = guideProblems(record.guide.text);
           if (problems.length) reasons.push({ code: 'guide-problems', detail: problemSummary(problems) });
         }
       }
       if (record.guide && !guide) {
         const g = record.guide;
-        guide = { text: g.text, writer: g.writer, writtenAt: g.writtenAt, problems: evidence.guide(g.text, record),
+        guide = { text: g.text, writer: g.writer, writtenAt: g.writtenAt, problems: guideProblems(g.text),
           ...(g.costUsd !== undefined ? { costUsd: g.costUsd } : {}), ...(g.seconds !== undefined ? { seconds: g.seconds } : {}),
           ...(g.filled ? { filled: g.filled, items: g.items } : {}) };
       }

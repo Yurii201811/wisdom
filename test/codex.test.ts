@@ -62,13 +62,15 @@ test('Codex launch checks every recording hook and preserves configuration overr
   const hooks = hookEvents.map(event => ({ command: settings.command, source: 'user',
     eventName: event[0].toLowerCase() + event.slice(1), enabled: true, trustStatus: 'trusted' }));
   requireTrustedHooks({ data: [{ hooks, errors: [] }] }, settings.command);
-  assert.throws(() => requireTrustedHooks({ data: [{ hooks: hooks.slice(1) }] }, settings.command), /setup-hooks/);
+  assert.throws(() => requireTrustedHooks({ data: [{ hooks: hooks.slice(1) }] }, settings.command), /--trust-all-hooks/);
   assert.throws(() => requireTrustedHooks({ data: [{ hooks: hooks.map(h => ({ ...h, trustStatus: 'untrusted' })) }] }, settings.command), /untrusted/);
   assert.deepEqual(inspectionArgs(['resume', '--last', '-c', 'model="example"', '-p', 'work']), ['-c', 'model="example"', '-p', 'work']);
   for (const args of [['-c', 'hooks={}'], ['-c', 'features.hooks=false'], ['-c', '"features"."hooks"=false'], ['--disable', 'hooks'],
-    ['--config=mcp_servers.wisdom.command="other"'], ['--cd', 'elsewhere'], ['--dangerously-bypass-hook-trust']]) {
+    ['--cd', 'elsewhere'], ['--dangerously-bypass-hook-trust']]) {
     assert.throws(() => inspectionArgs(args));
   }
+  // Wisdom adds no MCP server, so a person's own one named wisdom is theirs to set.
+  assert.deepEqual(inspectionArgs(['--config=mcp_servers.wisdom.command="other"']), ['--config=mcp_servers.wisdom.command="other"']);
 });
 
 test('Codex capture preserves bytes, correlates overlapping turns, and serves existing query views', async () => {
@@ -106,7 +108,7 @@ test('Codex capture preserves bytes, correlates overlapping turns, and serves ex
     assert.equal(records.find(r => r.sourceEntryId === 'assistant-a')?.requestId, a.id);
     const read = async (request: object): Promise<string> => (await call(c, '/ledger', { capture: captureId, ...request })).text;
     const glance = await read({ glance: true });
-    assert.match(glance, /^resume with: wisdom resume codex-session$/m);
+    assert.match(glance, /^resume with: codex resume codex-session \(in .*\)$/m);
     assert.match(glance, /^t1  in {8}Edit one\.txt\n {4}out {7}Both files changed\n {4}1 tool call · 1 failed · changed one\.txt, two\.txt$/m);
     assert.match(glance, /^t2  in {8}Another request\n {4}no tool calls · no changes$/m);
     // The overlapping turn keeps its own call, reply and both changes; the native duplicate is not a second call.

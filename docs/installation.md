@@ -55,10 +55,10 @@ Hooks store the full path to the installed copy of Wisdom. They stop working, or
 Your agent keeps working either way, because Wisdom never blocks it. Live recording stops, and those sessions are read later from the harness's own files, with less detail and no observed file changes. `wisdom doctor` reports this, and so do other `wisdom` commands when the old copy is gone. To repair it, run this in the project:
 
 ```sh
-wisdom init
+wisdom connect
 ```
 
-`wisdom track` and `wisdom resume` also repair hooks. Codex asks you to trust a changed hook again in `/hooks`.
+Codex asks you to trust a changed hook again in `/hooks`.
 
 ## Move a project
 

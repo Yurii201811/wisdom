@@ -3,8 +3,8 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { z } from 'zod';
 
-/** `wisdom.yaml`, at the project's top: one person's settings for this project. `wisdom init`
- * and `wisdom connect` write it with every default commented out, and git ignores it through the
+/** `wisdom.yaml`, at the project's top: one person's settings for this project. `wisdom connect`
+ * writes it with every default commented out, and git ignores it through the
  * clone's own `info/exclude`. Without it, or with only comments, everything is the default. A flag
  * on a command wins over it. Hooks never read it, so a broken file can never stop recording. */
 export const SETTINGS_FILE = 'wisdom.yaml';
@@ -24,6 +24,8 @@ const schema = z.object({
   harnesses: harnessKeys(z.boolean()),
   paths: harnessKeys(z.string().min(1)),
   skill: z.boolean().optional(),
+  // Before 0.6.3 it gave sessions handoff and clone start an MCP tool. Read and ignored, so an
+  // older file still reads; doctor says it does nothing now.
   mcp: z.boolean().optional(),
   recording: z.object({
     idleMinutes: z.number().int().min(1).max(1440).optional(),
@@ -90,7 +92,7 @@ export function settingsOrDefaults(project: string, quiet = false): Settings {
 type HarnessKey = 'claude-code' | 'codex' | 'pi';
 const key = (harness: HarnessKey) => harness === 'claude-code' ? 'claude' : harness;
 
-/** Whether `init` and `connect` set this harness up (all are, unless turned off). */
+/** Whether `connect` records this harness (all, unless turned off). */
 export const harnessOn = (settings: Settings, harness: HarnessKey) => settings.harnesses?.[key(harness)] !== false;
 
 /** Another installation of a harness, when the file names one. A path (it holds a slash; Pi's
@@ -106,10 +108,9 @@ export const settingsTemplate = (shown = '') => `# Wisdom settings for this proj
 # Every setting explained: docs/usage.md#settings
 version: 1
 
-# harnesses: { claude: true, codex: true, pi: true }   # false: init and connect leave that agent alone
+# harnesses: { claude: true, codex: true, pi: true }   # false: connect does not record that agent
 # paths: { claude: claude, codex: codex }              # use another install (pi: path to its cli.js)
 # skill: true           # teach your agents how to read past sessions (false: they won't know the commands)
-# mcp: true             # also give them a tool for it, in sessions started by wisdom track
 
 # daemon: { port: 7434, dashboard: true }   # Usage opens on port + 1, Commits on port + 2; dashboard: false starts neither
 
@@ -123,7 +124,7 @@ version: 1
 #                           #   then: ask you, redact them all, or keep them
 
 # guides:               # each agent commit's guide
-#   useModel: false     # true: a model writes it; false: plain, from the record (wisdom guide model enable|disable)
+#   useModel: false     # true: a model writes it; false: plain, from the record (wisdom guide model on|off)
 #                       #   in team mode, wisdom-team.yaml decides these four, the same for everyone
 #   model: ${DEFAULT_MODEL}
 #   timeoutSeconds: 150 # give up on one guide after this long

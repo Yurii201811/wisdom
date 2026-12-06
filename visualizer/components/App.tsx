@@ -55,7 +55,7 @@ export function App() {
       <div className="body">
         <Nav route={route} index={index.data} />
         <main className="main">
-          {error ? <StateNote title="No Commits data here yet">{error} The Commits build writes it (wisdom commits deploy, or wisdom commits on this machine).</StateNote>
+          {error ? <StateNote title="No Commits data here yet">{error} The Commits build writes it (wisdom commits deploy, or wisdom view commits on this machine).</StateNote>
             : index.error ? <StateNote title="This build could not be read">{index.error}</StateNote>
             : !index.data ? <StateNote title="Reading…" />
             : <View route={route} index={index.data} manifest={manifest!} selected={selected} onSelect={setSelected} onMainPick={pickOnMain} />}

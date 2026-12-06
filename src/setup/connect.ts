@@ -26,10 +26,15 @@ const SETTINGS_END = '# end wisdom settings';
 
 /** Record these harnesses with the person's own login: Wisdom's hook or extension in the
  * project's own settings, and the reading skill beside them. Nothing reaches git: the files
- * go in `.git/info/exclude`, and a settings file git already tracks is left alone.
+ * go in `.git/info/exclude`, and a settings file git already tracks is left alone. `off`: harnesses
+ * the person chose not to record, whose earlier connection is taken out.
  */
-export function connect(dataDir: string, harnesses: Connectable[], now = new Date()): { connected: Connectable[]; kept: Connectable[]; tracked: string[]; files: string[]; excluded: boolean } {
+export function connect(dataDir: string, harnesses: Connectable[], now = new Date(), off: Connectable[] = []): { connected: Connectable[]; kept: Connectable[]; tracked: string[]; files: string[]; excluded: boolean } {
   const project = path.dirname(path.resolve(dataDir));
+  const stopped = off.filter(harness => !harnesses.includes(harness));
+  for (const harness of stopped) {
+    if (hookState(dataDir, harness, 'project') !== 'none' && !trackedByGit(project, settingsFile(dataDir, harness, 'project'))) connectors[harness].disconnect(dataDir);
+  }
   const tracked = harnesses.map(harness => settingsFile(dataDir, harness, 'project')).filter(file => trackedByGit(project, file));
   const connected = harnesses.filter(harness => !tracked.includes(settingsFile(dataDir, harness, 'project')));
   const files = connected.map(harness => connectors[harness].connect(dataDir));
@@ -39,11 +44,15 @@ export function connect(dataDir: string, harnesses: Connectable[], now = new Dat
     if (fs.existsSync(skill)) files.push(skill);
   }
   const before = readConnected(dataDir);
+  for (const harness of stopped) delete before[harness];
   // A harness not found this time (off PATH, say) that an earlier connect set up keeps its files,
   // untouched, and they stay excluded: the block must cover everything Wisdom put here.
-  const kept = (Object.keys(connectors) as Connectable[]).filter(harness => !harnesses.includes(harness)
+  const kept = (Object.keys(connectors) as Connectable[]).filter(harness => !harnesses.includes(harness) && !stopped.includes(harness)
     && (before[harness] || hookState(dataDir, harness, 'project') !== 'none')
     && !trackedByGit(project, settingsFile(dataDir, harness, 'project')));
+  // A skill folder no recorded harness uses any more goes with them.
+  const used = new Set([...connected, ...kept].map(harness => settingsFiles.project[harness].skills));
+  for (const folder of new Set(stopped.map(harness => settingsFiles.project[harness].skills))) if (!used.has(folder)) removeSkill(path.join(project, folder));
   const keptFiles = kept.flatMap(harness => [settingsFile(dataDir, harness, 'project'), path.join(project, settingsFiles.project[harness].skills, 'skills', 'wisdom-ledger')])
     .filter(file => fs.existsSync(file) && !files.includes(file));
   const after: Connected = { ...before };

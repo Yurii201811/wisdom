@@ -27,10 +27,10 @@ Exactly one of `glance` and `open` is sent. Errors say what to send instead.
 | `t3/c2` | The second tool call of turn 3, in recorded order. Opening it shows its full input and output and its patches, with no de-duplication. |
 | `a1` | The first subagent of the capture, numbered by its first recorded evidence. It opens with the same layers as a turn. |
 | `a1/c2` | The second tool call of subagent 1. |
-| (glance header) | `session <id>` is the harness's own session ID, which names the recording; `resume with: wisdom resume <full session ID>` continues it under recording. |
+| (glance header) | `session <id>` is the harness's own session ID, which names the recording; `resume with: <the agent's own resume command> (in <folder>)` continues it, recording, in a connected project; a session from an earlier version's separate login says `continue with: wisdom handoff <id>` instead. |
 | (glance header) | `shared copy from <project>, shared <time> · read-only, as recorded on the sender's machine`: a session imported from a share file. `redacted by sender ×N`: values the sender replaced with `[redacted by sender: <kind>]`. |
 | (glance header) | `cloned from <id> (<harness>) at version N · 12 turns`: this session began as a copy of that one, made by `wisdom clone`. Its first turns happened there and are read there; this session's turns start after them. Record type `session_link`, with a `history-cloned` gap. |
-| (glance header) | `continues <id> (<harness>)`: this session was started by `wisdom handoff` to carry on that session's work. `continued after <id> (<harness>) · at t5`: this session was resumed by a handoff, and from t5 it carries on after that session. Record type `session_link`. |
+| (glance header) | `continues <id> (<harness>)`: this session was started by `wisdom handoff` or `wisdom ask` to carry on that session's work. `continued after <id> (<harness>) · at t5`: this session was resumed by `handoff` or `ask`, and from t5 it carries on after that session. Record type `session_link`. |
 | `outside` | Calls and changes recorded outside any turn (before the first input, or idle edits by other processes). |
 | `p1` | A patch, numbered within the response that shows it. It is a label, not an address: open its turn or call. |
 
@@ -102,10 +102,11 @@ same commit at the same version gives the same text. It is implemented in
 | `sessions` | Each session with a step in the commit, and its positions. Open them with `capture` and `open`. |
 | `record kept when the commit was made, <time>` | Read from the record Wisdom kept in `refs/wisdom/records/<commit>`. `worked out now from the recordings`: no record was kept, so it was worked out on request. |
 | `(changed since the commit)` | A kept step whose session no longer has that exact change (its hashes differ). |
-| `(session not available)` | A kept step whose session is not here: deleted, or a teammate's not fetched (`wisdom team fetch`). |
+| `(not fetched)` | A kept step in a teammate's session that is not here yet: `git pull` (with `wisdom team sync on`) brought the record, not the session. This is the remote's state, not a fault; `wisdom team fetch` brings it. The record's line says how many: `N steps in teammates' sessions not fetched here (wisdom team fetch brings them)`. |
+| `(session not available)` | A kept step whose session is not here: deleted (by the team, or here), or this machine's own and gone. |
 | `guide · written by claude-haiku-5-5 via Claude Code, <time> · derived, not evidence · …` | A model's account of the commit for reviewers, written after it (team mode). The line ends with what Wisdom's check found: that it covers every piece and its citations exist (not that it is right), or what did not pass. |
 | `… for alice (git name, unverified)` | The git name on the machine that wrote the guide (team mode). Git does not check it. |
-| `guide · written by Wisdom, no model` | Team mode, unless the person turned model guides on (`wisdom guide model enable`): Wisdom wrote the guide from the record, naming each turn that made part of the commit and quoting its request. It says nothing about why beyond those requests. Before 0.6.2 the label ended `(wisdom guide off)`. |
+| `guide · written by Wisdom, no model` | Team mode, unless the person turned model guides on (`wisdom guide model on`): Wisdom wrote the guide from the record, naming each turn that made part of the commit and quoting its request. It says nothing about why beyond those requests. Before 0.6.2 the label ended `(wisdom guide off)`. |
 | `record kept later, <time>, because the job after the commit did not finish; …` | A commit's record kept by recovery (the next push, `wisdom guide <commit>`, or the daemon starting the job again) more than two minutes after the commit. It reads the recordings up to the commit's time, like one kept at commit time. |
 | `guide · plain, built from the record now, no model · derived, not evidence · not stored; …` | Local mode, a kept record with agent work and no stored guide: the same plain guide, built from the record each time it is read and never stored. The line ends with `wisdom guide <commit>`, which has a model write one. |
 | `Asked in t2: "<request>" [… N more characters: open t2 to read it all]` | In a plain guide: a request longer than 300 characters, cut, with how to read the rest. |

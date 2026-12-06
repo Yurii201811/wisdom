@@ -44,13 +44,17 @@ export async function diagnose(dataDir: string, bins: { claude?: string; codex?:
   const version = (key: keyof typeof testedWith, found: string) => found === testedWith[key] || found === 'unknown'
     ? `version ${found}` : `version ${found}, last tested with ${testedWith[key]}`;
 
-  // A connected harness is reported as connected; otherwise as set up for wisdom track.
+  // A connected harness is reported as connected. One set up only in an earlier version's separate
+  // login records nothing started plainly here, so connect is the fix (policy 5.32).
   const placeOf = (key: keyof typeof testedWith): Place => hookState(dataDir, key, 'project') === 'none' ? 'home' : 'project';
   const harness = (name: string, key: keyof typeof testedWith, found: string | undefined): Check => {
     const place = placeOf(key);
-    const fix = place === 'project' ? 'wisdom connect' : 'wisdom init';
+    const fix = 'wisdom connect';
     const where = place === 'project' ? ' in the project\'s settings (your own login)' : '';
     const state = hookState(dataDir, key, place);
+    if (place === 'home' && state !== 'none') return found
+      ? { level: 'note', name, detail: `set up only in Wisdom's separate login from an earlier version, so ${name} started here is not recorded (${version(key, found)})`, fix }
+      : { level: 'note', name, detail: 'set up only in Wisdom\'s separate login from an earlier version, and the harness itself was not found' };
     if (state === 'stale') return { level: 'problem', name, detail: 'its hooks point to a copy of Wisdom that has moved or gone, so live recording has stopped', fix };
     if (state === 'other') return { level: 'problem', name, detail: 'its hooks run a different copy of Wisdom, such as one left under an earlier Node version', fix };
     if (state === 'none') return found
@@ -76,7 +80,11 @@ export async function diagnose(dataDir: string, bins: { claude?: string; codex?:
   const moved = movedFrom(dataDir);
   if (moved) checks.push({ level: 'note', name: 'Project', detail: `moved from ${moved}. Recorded sessions follow it when the daemon next starts.` });
   if (fs.existsSync(path.join(project, SETTINGS_FILE))) {
-    try { readSettings(project); checks.push({ level: 'ok', name: 'Settings', detail: `${SETTINGS_FILE} reads correctly` }); }
+    try {
+      const read = readSettings(project);
+      checks.push(read.mcp === undefined ? { level: 'ok', name: 'Settings', detail: `${SETTINGS_FILE} reads correctly` }
+        : { level: 'note', name: 'Settings', detail: `${SETTINGS_FILE} reads correctly; its mcp setting does nothing since 0.6.3 (agents read through the skill; wisdom mcp is yours to add to an agent)`, fix: `remove the mcp line from ${SETTINGS_FILE}` });
+    }
     catch (error) { checks.push({ level: 'problem', name: 'Settings', detail: `${error instanceof Error ? error.message : error}. Until it is fixed, Wisdom uses its defaults.`, fix: `edit ${SETTINGS_FILE}` }); }
   }
   checks.push(...teamChecks(project, dataDir, settings));
@@ -117,7 +125,8 @@ function teamChecks(project: string, dataDir: string, settings: ReturnType<typeo
 
 /** Team mode's four git hooks: without them nothing reaches the team, and nothing else says so. */
 function gitHooksCheck(project: string, dataDir: string): Check[] {
-  const name = 'Git hooks', fix = 'wisdom team hooks on';
+  // Any wisdom command but this one, which changes nothing, puts them back.
+  const name = 'Git hooks', fix = 'wisdom connect';
   let states: ReturnType<typeof hookStates>;
   try { states = hookStates(project, dataDir); }
   catch (error) { return [{ level: 'problem', name, detail: `could not be checked: ${error instanceof Error ? error.message.split('\n')[0] : error}` }]; }
@@ -168,7 +177,7 @@ function commitsCheck(daemon: Check & { health?: any }): Check {
  */
 async function codexTrust(check: Check, command: string, dataDir: string, project: string, place: Place): Promise<Check> {
   // Connected, the project's hooks are reviewed in the person's own Codex, which also asks to trust the project.
-  const fix = place === 'project' ? 'codex, here: trust this project, then review Wisdom\'s hooks in /hooks' : 'wisdom track codex --setup-hooks';
+  const fix = 'codex, here: trust this project, then review Wisdom\'s hooks in /hooks';
   try {
     const env = place === 'project' ? process.env : { ...process.env, CODEX_HOME: harnessHome(dataDir, 'codex') };
     requireTrustedHooks(await inspectHooks(resolveCommand(command), [], project, env), hookCommand('codex', dataDir, place === 'project'), false, place);

@@ -5,7 +5,7 @@ import { gitText } from './gitrefs.js';
  * merge, where no git hook on anyone's machine saw GitHub squash or rebase the work); and, for
  * the Commits build in CI, each pull request's title, state, branch and author, the open ones,
  * and the GitHub username behind each of their commits (usernames only, policy: never an email
- * in what is shown). Read-only but for one write: the check run `wisdom check` posts on a pull
+ * in what is shown). Read-only but for one write: the check run `wisdom team check` posts on a pull
  * request (postCheckRun). Another forge (GitLab) would be another module with the same questions.
  *
  * Where: GITHUB_API_URL (GitHub Enterprise, or a test's stand-in), else api.github.com.
@@ -118,7 +118,7 @@ export function githubApi(cwd: string, remote: string, env: NodeJS.ProcessEnv = 
   };
 }
 
-/** What `wisdom check` reports on a pull request (GitHub's check run): a title, a summary and
+/** What `wisdom team check` reports on a pull request (GitHub's check run): a title, a summary and
  * text in Markdown, and where Details leads. */
 export interface CheckRun { name: string; headSha: string; ok: boolean; title: string; summary: string; text?: string; detailsUrl?: string }
 

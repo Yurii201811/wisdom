@@ -18,9 +18,9 @@ Everything stays on your machine.
 | --- | --- | --- | --- |
 | **Plain guide** | Always: `wisdom glance --commit <commit>` builds it from the commit's record when you read it, citing the step that made each piece and quoting what was asked in that turn. The same record gives the same text | None | Never: it is built each time |
 | **Model guide, on request** | `wisdom guide <commit> --model`: a model writes it now, from the window kept in the commit's record (your previous commit on the branch up to this one), the same writer and check as team mode | Claude Haiku 5.5 through your Claude Code | In the commit's record, `refs/wisdom/records/<commit>`, in your own `.git` |
-| **Model guide after each commit** | Opt-in: `wisdom guide model enable` installs one git hook, `post-commit`, in `.git/hooks`; `wisdom guide model disable` removes it. Off by default | Same | Same |
+| **Model guide after each commit** | Opt-in: `wisdom guide model on` installs one git hook, `post-commit`, in `.git/hooks`; `wisdom guide model off` removes it. Off by default | Same | Same |
 
-What `wisdom guide model enable` does not do in local mode: it adds no `prepare-commit-msg` (your commit
+What `wisdom guide model on` does not do in local mode: it adds no `prepare-commit-msg` (your commit
 messages stay exactly as you write them), no `pre-push`, and it never pushes anything. A
 hooks folder your repository tracks (Husky's `.husky/`, a `core.hooksPath` inside the
 repository) is shared with your team, so Wisdom does not write into it and prints the line
@@ -52,7 +52,7 @@ as it would in any Claude Code session.
    steps made the commit, and a **window** for each: its turns since your previous commit
    on this branch (the newest earlier commit this machine kept a record of, so never a
    pulled one), up to this commit. Then, unless you turned model guides on, Wisdom writes a
-   plain guide from the record. With `wisdom guide model enable`, a cheap model (Claude Haiku 5.5 through
+   plain guide from the record. With `wisdom guide model on`, a cheap model (Claude Haiku 5.5 through
    your own Claude Code login, unless the team names another) reads those windows with Wisdom's read-only ledger tool (its
    only tool) and writes the guide. It may read the whole window, because the reason for a
    change often sits in an earlier turn than the edit. Besides one paragraph per turn, the
@@ -94,7 +94,7 @@ as it would in any Claude Code session.
    `origin/*`): those commits' records and links, the records the links lead to, and the
    sessions those records name. To review a pull request, check out its branch first; a merged
    one's records come once you pull `main`. The deletion list always comes whole.
-6. **CI.** `wisdom check --range <base>..<head>` checks the pull request: every commit with
+6. **CI.** `wisdom team check --range <base>..<head>` checks the pull request: every commit with
    agent work has a guide that passed its check, and every session its record names is on
    the remote. This is the one check nobody can skip on their own machine. It fetches only
    the records and links of the range's commits (and those their links lead to), never a
@@ -117,7 +117,7 @@ Every commit with agent work has a guide. By default Wisdom writes a plain one f
 with no model: it names each turn that made part of the commit and quotes what was asked in it. It costs nothing, comes out the same
 every time, and a push never waits for a model, but it says nothing about why beyond those
 requests. Its writer is shown as `Wisdom, no model`, and the CI check passes it with a warning.
-`wisdom guide model enable` has a model write the guides of your own commits; a push then waits for those
+`wisdom guide model on` has a model write the guides of your own commits; a push then waits for those
 still being written. For a model's guide on one commit only, run `wisdom guide <commit> --model` before
 you push it: a plain guide is [final once pushed](#a-pushed-guide-is-final) too.
 
@@ -125,17 +125,16 @@ you push it: a plain guide is [final once pushed](#a-pushed-guide-is-final) too.
 
 | Command | What it does |
 | --- | --- |
-| `wisdom team init` | Writes `wisdom-team.yaml` with a new repo ID. An admin commits it. |
-| `wisdom init`, `wisdom connect` | In a team-mode repository, also install the git hooks, and name any team command not trusted here yet. |
+| `wisdom connect` | In a repository with a remote and no `wisdom-team.yaml`, asks whether it shares sessions with a team; an admin answers `Yes, I maintain this repo`, and it writes `wisdom-team.yaml` with a new repo ID, then offers the team's dashboard or the CI check. The admin commits it. (`wisdom team init` did this before 0.6.3.) In a team-mode repository, says that the sessions behind your commits are pushed with them, installs the git hooks, and names any team command not trusted here yet. Sharing is not a question there: using Wisdom in a team repository means your pushed commits carry their sessions. See [setting up](usage.md#setting-up). |
+| `wisdom disconnect` | Stops recording here, and takes Wisdom's git hooks out: your pushes send no sessions from this clone until you connect again. |
 | `wisdom team trust` | Shows the commands `wisdom-team.yaml` runs on this machine (`check`, `guides.command`) and, on a yes, lets them run. See [Trusting the team's commands](#trusting-the-teams-commands). |
-| `wisdom team hooks on\|off` | Installs or removes the four git hooks. While any is missing or does not work, [Wisdom asks](#when-the-hooks-are-missing), so off does not last silently. |
-| `wisdom guide model enable\|disable` | Team mode: who writes your guides, a model reading the sessions (on) or Wisdom from the record with no model (off, the default). Local mode: whether a model writes one after each commit (off by default; on installs only `post-commit`). Each commit's job goes by the switch, and by the policy's `guides` writer, as they were at that commit. |
+| `wisdom guide model on\|off` | Team mode: who writes your guides, a model reading the sessions (on) or Wisdom from the record with no model (off, the default). Local mode: whether a model writes one after each commit (off by default; on installs only `post-commit`). Each commit's job goes by the switch, and by the policy's `guides` writer, as they were at that commit. |
 | `wisdom guide <commit>` | Writes that commit's guide now, in either mode, from its record's window: plain, or by a model with `--model` (or when you enabled it). A plain guide never replaces a model's that passed. `--ignore "<session>: <reason>"` leaves a whole session out (see [Leaving a session out](#leaving-a-session-out)). In team mode it goes with your next push; in local mode it stays on this machine. A guide that passed its check is [final once pushed](#a-pushed-guide-is-final). |
 | `wisdom glance --commit <commit>` | A commit's pieces, the steps that made them, and its guide. |
-| `wisdom check --range A..B` | For CI: needs no data folder. Exit code 1 when a commit needs attention. In GitHub Actions, also a check run on the pull request, and the job's summary. |
-| `wisdom team push` | Sends your links, sessions and records now, without a `git push`. |
+| `wisdom team check --range A..B` | For CI: needs no data folder. Exit code 1 when a commit needs attention. In GitHub Actions, also a check run on the pull request, and the job's summary. |
+| `wisdom team push` | Sends now what your next `git push` would send: your links, sessions and records. |
 | `wisdom team fetch` | Brings here, read-only, the records and links of the commits your own branches reach, and the teammates' sessions those records name; applies the whole deletion list. |
-| `wisdom team sync on\|off` | Whether `git fetch` and `git pull` also bring the team's commit links and records. On adds two lines to the remote's fetch list in `.git/config`; off takes out exactly those. `wisdom init`, `wisdom connect` and `team hooks on` ask first; `team hooks off` undoes it. With no argument it says whether it is on. |
+| `wisdom team sync on\|off` | Whether `git fetch` and `git pull` also bring the team's commit links and records. On adds two lines to the remote's fetch list in `.git/config`; off takes out exactly those. `wisdom connect` asks (recommended: yes); `wisdom disconnect` undoes it. With no argument it says whether it is on. It brings records, not sessions: until `wisdom team fetch`, `glance --commit` marks a teammate's step `(not fetched)`, and [Commits on your machine](usage.md#commits-on-this-machine) shows that session as *not fetched*. |
 | `wisdom team relink --range A..B` | Links each commit in the range that has neither a record nor a link, from the merged pull request GitHub says made it, or else by its patch-id. Run by the [CI job](#ci) after each merge; anyone can run it later. Needs no data folder. |
 | `wisdom team relink --commit-map FILE` | After `git filter-repo`: links each rewritten commit from filter-repo's own `.git/filter-repo/commit-map`. |
 | `wisdom team delete <session>` | Removes a pushed session for everyone and adds it to the deletion list, so no clone pushes it back. Your own recording stays. With the team's dashboard and `gh`, it rebuilds the dashboard at once. |
@@ -164,23 +163,24 @@ next commit or by the daemon, up to three times in all; after that the next `git
 two minutes after the commit. A dead job never holds up a push.
 
 They go into whatever folder git runs hooks from, `core.hooksPath` included. A hook that
-was already there is kept as `<name>.pre-wisdom` and runs first; `wisdom team hooks off`
+was already there is kept as `<name>.pre-wisdom` and runs first; `wisdom disconnect`
 puts it back. A hooks folder the repository tracks (Husky's `.husky/`) belongs to the
 team, so Wisdom does not write into it and prints the lines to add instead. While the hooks
 are installed, the daemon's own commit watcher stands aside.
 
 ### When the hooks are missing
 
-They can be missing without anyone choosing it: the team file came with a `git pull` after you
-set Wisdom up, an update added a hook, or your copy of Wisdom or Node moved. Then your work stays
-on your machine, or part of it is not linked.
+In a team repository the hooks are not a choice, so there is no command to turn them off. They
+can still go missing without anyone choosing it: the team file came with a `git pull` after you
+set Wisdom up, an update changed a hook, or your copy of Wisdom or Node moved. Then your work
+stays on your machine, or part of it is not linked.
 
+- Any `wisdom` command puts them back and says so in one line, from an agent's shell too.
+  `wisdom mcp` and `wisdom daemon`, which run unattended, leave them; so does `wisdom doctor`,
+  which changes nothing.
 - `wisdom doctor`, and Health in Usage, report it as a problem, name each hook and what it costs.
-- Any other `wisdom` command you run in a terminal says so, and once a day asks to set them up.
-  It tells you first that sessions are sent with your pushes, to anyone who can read the
-  repository. The rest of that day it prints one line. A no changes nothing and is not
-  remembered: only when you were last asked is kept (`.wisdom/hooks-asked.json`).
-- An agent's shell, CI, a pipe, `wisdom mcp` and `wisdom daemon` are never asked or told.
+- After `wisdom disconnect` nothing puts them back until `wisdom connect`:
+  disconnecting is the way to stop using Wisdom in a team repository.
 
 Once they are in, your next push also sends the records the daemon kept meanwhile, for the
 commits it reaches. Links of amends and rebases made meanwhile are not made afterwards. A
@@ -261,11 +261,11 @@ guides:
   model: claude-haiku-5-5
 ```
 
-`wisdom team init` writes the file with these defaults and the optional ones commented out.
+`wisdom connect` writes the file, when an admin starts team mode, with these defaults and the optional ones commented out.
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `repoId` | made by `team init` | Names this repository's refs on the remote, so one session repository can serve several. |
+| `repoId` | made when team mode starts | Names this repository's refs on the remote, so one session repository can serve several. |
 | `remote` | `origin` | Where sessions and records go. |
 | `identity` | `true` | Each pushed session names its recorder's git name and email, labelled "git config": git does not verify it. |
 | `requireGuides` | `true` | The CI check fails a commit with agent work and no guide. A guide that failed its check fails either way. |
@@ -283,11 +283,11 @@ guides:
 this file only. What it leaves out is Wisdom's default, never a person's own value: the
 `guides.model`, `turns`, `timeoutSeconds` and `extra` in someone's [`wisdom.yaml`](usage.md#settings)
 are ignored, and `wisdom doctor` says so. Teammates read each other's guides, so one person
-cannot make theirs shorter or steer them. Each person still decides with `wisdom guide model enable|disable`
+cannot make theirs shorter or steer them. Each person still decides with `wisdom guide model on|off`
 whether a model writes their own guides (off by default).
 
 A repository that still has only `wisdom-team.json` (Wisdom 0.6.0-beta.0) is in local mode,
-since that file is no longer read. `wisdom doctor`, `wisdom init`, team commands and `git push`
+since that file is no longer read. `wisdom doctor`, `wisdom connect`, team commands and `git push`
 say so. To keep team mode, convert it to `wisdom-team.yaml`, with the same fields, and commit it.
 
 ## Trusting the team's commands
@@ -296,7 +296,7 @@ say so. To keep team mode, convert it to `wisdom-team.yaml`, with the same field
 through their shell. Anyone who can change `wisdom-team.yaml`, including a pull request you
 check out to review, can change them. So each person trusts them once:
 
-1. `wisdom init` and `wisdom connect` name any command not trusted here yet.
+1. `wisdom connect` names any command not trusted here yet.
 2. `wisdom team trust` shows each command and what it is for, and asks. On a yes, it keeps a
    sha256 of each command's exact text in `.wisdom/trusted-commands.json`, on this machine only.
    With no terminal to ask in, it trusts nothing.
@@ -322,8 +322,8 @@ default, costs nothing.
 The writer's run is no one's session. Its hooks ignore it (`WISDOM_GUIDE_WRITER`), it runs
 Claude Code with `--no-session-persistence` so no session file is kept, and the daemon never
 records a session file whose first request is a guide writer's prompt. That matters when an
-agent started with `wisdom track` commits: the writer then runs in that agent's home, which
-is Wisdom's own.
+agent running in Wisdom's own home from an earlier version (continued by `wisdom handoff`)
+commits: the writer then runs in that home.
 
 ## Where things live
 
@@ -340,8 +340,9 @@ refs are never on a branch, never checked out, and not fetched by a plain `git c
 `git push --mirror`, or a backup that copies every ref, does copy them.
 
 Each step in a record keeps its file's hashes before and after, and its patch's hash. A
-reader checks every step against the session it has: `changed since the commit` or
-`session not available` marks only the steps affected.
+reader checks every step against the session it has: `changed since the commit`,
+`not fetched` (a teammate's session not brought here yet: `wisdom team fetch`) or
+`session not available` (deleted, or this machine's own and gone) marks only the steps affected.
 
 ## Commit links
 
@@ -402,7 +403,7 @@ does.
 A dashboard the whole team opens in the browser: what landed on main and how (merge, squash or
 rebase), the open pull requests and active branches, each commit with how its record was found,
 its pieces, its guide and its sessions, and a session's turns down to the chat view. It is the
-same app as [`wisdom commits`](usage.md#commits-on-this-machine) on your machine, built from what
+same app as [`wisdom view commits`](usage.md#commits-on-this-machine) on your machine, built from what
 the team's remote holds instead, so every status is one the remote can prove: Wisdom checks
 each step against its session and each guide again, on every build.
 
@@ -434,8 +435,8 @@ It asks before each step that writes anywhere, and can be run again to fix the s
 5. **The CI file.** `.github/workflows/wisdom.yml`, one job calling Wisdom's reusable workflow
    (see [CI](#ci)), and a `commits:` section in `wisdom-team.yaml` with the dashboard's address.
    It offers to remove the older `wisdom-relink.yml`, since the new file relinks too. Commit both
-   and push: the first build deploys the dashboard. `wisdom team init` offers all this too, and
-   says no unless you say yes.
+   and push: the first build deploys the dashboard. `wisdom connect` offers all this too when an admin
+   starts team mode, and says no unless you say yes. Its address: `wisdom view commits --team`.
 
 ### Who sees what
 
@@ -515,7 +516,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
       - run: npm install -g @oqura/wisdom@0.6.2
-      - run: wisdom check --range origin/${{ github.base_ref }}..HEAD
+      - run: wisdom team check --range origin/${{ github.base_ref }}..HEAD
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 ```
@@ -523,7 +524,7 @@ jobs:
 Pin the version your team uses (`wisdom --version`): plain `@oqura/wisdom` installs npm's
 `latest`, which may be an older Wisdom without team mode, and the job fails with an unknown option.
 
-And the job that links what GitHub makes at a merge. `wisdom team init` offers to write it as
+And the job that links what GitHub makes at a merge. `wisdom connect` offers to write it, when an admin starts team mode, as
 `.github/workflows/wisdom-relink.yml`, and asks first. Without it, merges made with GitHub's
 buttons stay unlinked (the backup line may still lead to their records) until someone runs
 `wisdom team relink --range …` with a token; that still works later, since GitHub keeps every
@@ -565,15 +566,15 @@ came from, the patch-id step compares it with every record, so then every record
 - Tested against GitHub (a private repository): push, fetch, deletion, the CI check, and
   squash, rebase and merge-commit merges. Not yet against GitLab.
 - The default writer needs Claude Code installed and logged in. Without it, and with no
-  `guides.command`, commits with agent work made while `wisdom guide model enable` is set get no guide and
-  say why; `wisdom guide model disable` gives them Wisdom's plain guide instead.
+  `guides.command`, commits with agent work made while `wisdom guide model on` is set get no guide and
+  say why; `wisdom guide model off` gives them Wisdom's plain guide instead.
 - `git push --mirror` sends every ref, `refs/wisdom/*` included, in either mode. A normal
   push does not.
 - A `pre-push` hook installed by 0.6.0-beta.2 or earlier is not given git's list of what is pushed,
-  so it goes by the branch checked out. `wisdom team hooks on` writes the current one.
+  so it goes by the branch checked out. any `wisdom` command writes the current one.
 - A push looks at up to 2,000 commits of what it pushes, as it did of the branch checked out.
 - `wisdom guide <commit>` cannot write a guide once a session its record names was deleted.
-  If you delete sessions often, `wisdom guide model enable` writes guides while they still exist.
+  If you delete sessions often, `wisdom guide model on` writes guides while they still exist.
 - The window starts at your previous commit on the branch that this machine recorded. A
   session that only discussed or researched the work, and made none of the commit, is not
   shortlisted, so the guide cannot see it: keep one session per task.

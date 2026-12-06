@@ -210,7 +210,7 @@ test('when a shared session is also recorded here, reads show this project\'s ow
     const imported = await call(daemon.connection, '/import', { file });
     assert.deepEqual(imported.alsoRecordedHere, ['sent-session']);
     const header = await glance(daemon.connection, 'sent-session');
-    assert.match(header, /^resume with: wisdom resume sent-session$/m);
+    assert.match(header, /^resume with: claude --resume sent-session \(in .*\)$/m);
     assert.doesNotMatch(header, /shared copy/);
   } finally { await cleanup(daemon, sender); }
 });
@@ -227,6 +227,6 @@ test('handoff reads a shared session only when named, and never resumes one', as
     await call(daemon.connection, '/import', { file });
     // The daemon runs in this process, so the CLI must not block its event loop.
     const stderr = await new Promise<string>(resolve => execFile(process.execPath, [bin, 'handoff', 'sent-session'], { cwd: receiver.root }, (_e, _o, err) => resolve(err)));
-    assert.match(stderr, /^A shared session is read-only, so it cannot be resumed\. Start a new one that reads it: wisdom handoff claude\|codex\|pi --from sent-session/);
+    assert.match(stderr, /^A shared session is read-only, so it cannot be resumed\. Start a new one that reads it: wisdom handoff claude\|codex\|pi --source sent-session/);
   } finally { await cleanup(daemon, senderDaemon, receiver, sender); }
 });

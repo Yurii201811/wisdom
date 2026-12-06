@@ -56,6 +56,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
       - run: npm install -g "@oqura/wisdom@${{ inputs.wisdom-version }}"
+      # `wisdom team check` since 0.6.3; the earlier name works in every version, so a team that pins one still runs.
       - run: wisdom check --range "origin/${{ github.base_ref }}..HEAD"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

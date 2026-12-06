@@ -4,9 +4,9 @@ import type { SessionStore, SharedInfo, SharedSession } from '../storage/store.j
 import { ledgerSchema, type LedgerRecord, type LedgerRequest, type Manifest } from '../core/schema.js';
 import { EvidenceReader, evidenceVersion } from '../storage/evidence.js';
 import { betterResult, conversation, type Change, type Subagent, type TurnItem } from './conversation.js';
-import { adapter } from '../harnesses/index.js';
+import { adapter, sessionPlace } from '../harnesses/index.js';
 import { agentWork, explainsAll, projectOf, readCommit, toRecord, windowStart, windowTurns, workFor, type CommitInfo, type CommitRecord, type RecordStep, type Target } from '../team/commits.js';
-import { gitText, patchId, readFile, readPolicy, recordRef, recordText } from '../team/gitrefs.js';
+import { gitText, patchId, readFile, readPolicy, recordRef, recordText, refSafe } from '../team/gitrefs.js';
 import { addedTo, carriedRecords, followLinks, linkWords, readLink, type CommitLink } from '../team/links.js';
 import { plainGuide, problemSummary, writtenBy } from '../team/plain.js';
 import { wisdomVersion } from '../setup/doctor.js';
@@ -283,9 +283,12 @@ function glance(context: Context, from?: number): string {
   const t = tokens(records);
   const lines: string[] = [
     `session ${manifest.captureId} · ${manifest.harness}${manifest.harnessVersion ? ` ${manifest.harnessVersion}` : ''} · ${manifest.status}${manifest.endReason ? ` (${manifest.endReason})` : ''} · version ${version}`,
-    // A resume run outside Wisdom loads no hooks, so its work would never reach the ledger.
+    // Connected, the agent's own resume records (the project's hooks load). A session from an
+    // earlier version's separate login loads its hooks only from that home, which handoff sets.
     // A shared copy is someone else's recording: it can be read, not resumed.
-    ...(shared ? sharedLines(shared) : [`resume with: wisdom resume ${manifest.captureId}`]),
+    ...(shared ? sharedLines(shared) : [!manifest.source || sessionPlace(context.captures.dataDir, manifest.harness, manifest.source) === 'project'
+      ? `resume with: ${adapter(manifest.harness).resume(manifest.captureId).join(' ')} (in ${manifest.workspaceRoot})`
+      : `continue with: wisdom handoff ${manifest.captureId} (it ran in Wisdom's separate login)`]),
     `workspace ${manifest.workspaceRoot}`,
     `started ${minute(manifest.startedAt)}${manifest.endedAt ? ` · ended ${minute(manifest.endedAt)}` : ''}`,
     // A handoff that resumed this session took effect at the turn after it.
@@ -443,7 +446,10 @@ function commitGlance(captures: SessionStore, version: number, ref: string, from
   const carried = linked?.some(item => item.record) ? [] : carriedRecords(project, commit.sha, kept);
   let recorder: string | undefined;
   try { recorder = JSON.parse(fs.readFileSync(path.join(captures.dataDir, 'recorder.json'), 'utf8')).id; } catch { recorder = undefined; }
-  const reader = { recorder, madeHere: committedHere(project, commit.sha) };
+  let deleted: Set<string>;
+  try { deleted = new Set((JSON.parse(readFile(project, 'refs/wisdom/deleted', 'deleted.json')?.toString('utf8') ?? '[]') as { key: string }[]).map(d => d.key)); }
+  catch { deleted = new Set(); }
+  const reader = { recorder, madeHere: committedHere(project, commit.sha), deleted };
   const lines = kept ? renderRecord(kept, version, stores, harnessOf, !readPolicy(project), reader)
     : linked?.length || carried.length ? [`commit ${commit.sha.slice(0, 12)} · ${commit.subject} · version ${version}`, 'no record of its own', `the commit's own diff: git show ${commit.sha.slice(0, 12)}`]
     : renderRecord(buildRecord(captures, version, project, commit, { made: 'now' }), version, undefined, harnessOf, false, reader);
@@ -488,11 +494,18 @@ function changeNote(project: string, commit: string, link: CommitLink): string {
  * built now from the record and the requests it cites, never stored. */
 export function renderRecord(record: CommitRecord, version: number | undefined, stores?: (id: string) => SessionStore | undefined,
   harnessOf: (id: string) => string | undefined = () => undefined, local = false,
-  reader: { recorder?: string; madeHere?: boolean } = {}): string[] {
+  reader: { recorder?: string; madeHere?: boolean; deleted?: Set<string> } = {}): string[] {
   // A teammate reading someone else's record: "your previous commit" would be wrong (live test 5.11).
   const yours = !reader.recorder || !record.recorder || reader.recorder === record.recorder;
   const { commit } = record;
   const states = record.steps.map(step => stores ? checkStep(stores, step) : 'ok' as StepState);
+  // A teammate's session that is not here was not fetched (git pull brings records, not
+  // sessions): the remote's state, not a fault. One of this machine's that is gone is a fault.
+  // One on the team's deletion list (as this clone last fetched it) will not come: it was deleted.
+  // A machine with no recorder ID has made no record yet (making one makes the ID), so every
+  // recorded session is a teammate's there.
+  const teammates = new Set(record.sessions.filter(s => s.recorder && s.recorder !== reader.recorder && !reader.deleted?.has(`${s.recorder}/${refSafe(s.id)}`)).map(s => s.id));
+  const unfetched = (k: number) => states[k] === 'missing' && teammates.has(record.steps[k].session);
   const used = new Map<string, string[]>();
   const describe = (indexes: number[]): string => {
     const bySession = new Map<string, string[]>();
@@ -501,7 +514,7 @@ export function renderRecord(record: CommitRecord, version: number | undefined, 
       const seen = used.get(step.session) ?? used.set(step.session, []).get(step.session)!;
       if (!seen.includes(step.position)) seen.push(step.position);
       const notes = [step.attribution === 'observed-during-tool' ? '' : step.attribution === 'reported-by-harness' ? 'reported by the harness' : 'changed outside any recorded step',
-        states[k] === 'changed' ? 'changed since the commit' : states[k] === 'missing' ? 'session not available' : ''].filter(Boolean);
+        states[k] === 'changed' ? 'changed since the commit' : unfetched(k) ? 'not fetched' : states[k] === 'missing' ? 'session not available' : ''].filter(Boolean);
       const label = notes.length ? `${step.position} (${notes.join(', ')})` : step.position;
       const list = bySession.get(step.session) ?? bySession.set(step.session, []).get(step.session)!;
       if (!list.includes(label)) list.push(label);
@@ -532,7 +545,8 @@ export function renderRecord(record: CommitRecord, version: number | undefined, 
     if (file.restored?.length) body.push(`${INDENT}only put content back or changed line endings, not credited: ${describe(file.restored)}`);
   }
   const pieces = full + partly + none;
-  const changed = states.filter(s => s === 'changed').length, missing = states.filter(s => s === 'missing').length;
+  const changed = states.filter(s => s === 'changed').length;
+  const notFetched = states.filter((_, k) => unfetched(k)).length, missing = states.filter((s, k) => s === 'missing' && !unfetched(k)).length;
   const lines = [
     `commit ${commit.sha.slice(0, 12)} · ${commit.subject} · committed ${minute(new Date(commit.committedAt).toISOString())}${version === undefined ? '' : ` · version ${version}`}`,
     `${commit.parent ? `parent ${commit.parent.slice(0, 12)}` : 'first commit'} · ${plural(record.files.length, 'file')} · ${[
@@ -541,7 +555,7 @@ export function renderRecord(record: CommitRecord, version: number | undefined, 
     record.made === 'now' ? (reader.madeHere === false ? 'worked out now from the recordings here; no record of this commit is here'
       : 'worked out now from the recordings; no record was kept when the commit was made')
       : `${record.made === 'later' ? `record kept later, ${minute(record.madeAt)}, because the job after the commit did not finish; it reads the recordings up to the commit's time`
-        : `record kept when the commit was made, ${minute(record.madeAt)}`}${changed ? ` · ${plural(changed, 'step')} changed since` : ''}${missing ? ` · ${plural(missing, 'step')} in sessions not available here` : ''}`,
+        : `record kept when the commit was made, ${minute(record.madeAt)}`}${changed ? ` · ${plural(changed, 'step')} changed since` : ''}${missing ? ` · ${plural(missing, 'step')} in sessions not available here` : ''}${notFetched ? ` · ${plural(notFetched, 'step')} in teammates' sessions not fetched here (wisdom team fetch brings them)` : ''}`,
     `the commit's own diff: git show ${commit.sha.slice(0, 12)}`,
     '', ...body,
   ];

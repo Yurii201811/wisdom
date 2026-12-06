@@ -1,5 +1,5 @@
 /**
- * `wisdom check` in GitHub Actions, on a pull request (design policy 5.26): the result as GitHub's
+ * `wisdom team check` in GitHub Actions, on a pull request (design policy 5.26): the result as GitHub's
  * own check run, beside the job's pass or fail. One status line as its title, and as its summary
  * a link to the pull request's page on the team's dashboard when there is one, then what needs
  * attention. details_url is sent too, but GitHub shows a check run posted with Actions'

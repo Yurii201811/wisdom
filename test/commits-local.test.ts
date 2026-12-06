@@ -47,8 +47,64 @@ function project() {
   const dataDir = path.join(dir, '.wisdom');
   fs.mkdirSync(dataDir);
   new LedgerDatabase(path.join(dataDir, 'ledger.sqlite')).close();
-  return { dir, dataDir, login, y, commit };
+  // This machine made those records, so it has a recorder ID (r1).
+  fs.writeFileSync(path.join(dataDir, 'recorder.json'), JSON.stringify({ id: 'r1' }));
+  return { dir, dataDir, login, y, commit, run };
 }
+
+test('local Commits reads the teammates\' sessions wisdom team fetch brought, and says an unfetched one is not fetched, not missing', async () => {
+  const { randomUUID } = await import('node:crypto');
+  const { startDaemon } = await import('../src/service/daemon.js');
+  const { call } = await import('../src/service/client.js');
+  const { draftShare, writeShare } = await import('../src/share/share.js');
+  const { marker } = await import('../src/core/paths.js');
+  const { verdict } = await import('../src/visualizer/build.js');
+
+  // A teammate's session (recorder r2), shared as a team push would.
+  const sender = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'wisdom-commits-local-sender-')));
+  fs.mkdirSync(path.join(sender, '.wisdom'));
+  fs.writeFileSync(path.join(sender, '.wisdom', marker), JSON.stringify({ project: sender }));
+  const daemon = await startDaemon(path.join(sender, '.wisdom'), 0);
+  let file: string;
+  try {
+    await call(daemon.connection, '/observe', { harness: 'claude-code', cwd: sender,
+      observation: { observationId: randomUUID(), sessionId: 'sess-t', type: 'input', data: { text: 'Add a lockout counter' } } });
+    const draft = await draftShare(daemon.connection, ['sess-t']);
+    file = path.join(sender, 'out.wisdom-share');
+    writeShare(draft, draft.findings, file);
+  } finally { await daemon.close(); }
+
+  // On this machine: a teammate's commit whose record names that session (fetched) and another (not fetched).
+  const p = project();
+  const sha = p.commit('lockout.txt', 'Lock after 5');
+  const value: CommitRecord = {
+    kind: 'wisdom-commit-record', version: 1, commit: { sha, subject: 'Lock after 5', committedAt: '2026-11-27T10:00:00Z', tree: '' },
+    made: 'commit', madeAt: '2026-11-27T10:00:00Z', wisdomVersion: 'test', recorder: 'r2',
+    steps: [{ session: 'sess-t', position: 't1', attribution: 'observed-during-tool', before: null, after: 'h' }],
+    files: [{ path: 'lockout.txt', operation: 'modify' as never, added: 1, removed: 0, complete: true, chain: [0], pieces: [{ header: '@@ -1 +1 @@', steps: [0], unexplained: 0 }] }],
+    sessions: [{ id: 'sess-t', harness: 'claude-code', recorder: 'r2', positions: ['t1'] }, { id: 'sess-u', harness: 'codex', recorder: 'r3', positions: [] }],
+  };
+  setRef(p.dir, recordRef(sha), commitFiles(p.dir, { 'record.json': JSON.stringify(value) }, 'record'));
+  setRef(p.dir, 'refs/wisdom/fetched/sessions/r2/sess-t', commitFiles(p.dir, { 'session.wisdom-share': fs.readFileSync(file!) }, 'session'));
+
+  assert.ok(buildLocal(p.dir, p.dataDir));
+  const read = (name: string) => JSON.parse(fs.readFileSync(path.join(commitsDataDir(p.dataDir), name), 'utf8'));
+  const commit = read(`commit/${sha}.json`) as C.Commit;
+  const named = Object.fromEntries(commit.sessionsNamed.map(s => [s.id, s]));
+  assert.equal(named['sess-t'].present, true, 'the fetched session is read');
+  assert.equal(named['sess-u'].present, false);
+  assert.equal(named['sess-u'].notFetched, true, 'a teammate\'s session not fetched here is said as that');
+  const codes = commit.reasons.map(r => r.code);
+  assert.ok(codes.includes('session-not-fetched') && !codes.includes('session-missing'), codes.join(','));
+  const index = read('index.json') as C.Index;
+  assert.equal(index.sessions.find(s => s.id === 'sess-t')?.turns, 1, 'its turns are in the app');
+  assert.equal(index.sessions.find(s => s.id === 'sess-u')?.notFetched, true);
+  assert.ok(fs.existsSync(path.join(commitsDataDir(p.dataDir), 'session', 'r2', 'sess-t', 't1.json')), 'its turn is readable');
+  // Not fetched is the remote's state, never a status of its own.
+  assert.equal(verdict([{ code: 'session-not-fetched', session: 'r3/sess-u' }]).status, 'good');
+  // Our own session that is not here is still missing.
+  assert.ok((read(`commit/${p.login}.json`) as C.Commit).reasons.some(r => r.code === 'session-missing'));
+});
 
 test('local Commits: this machine only, history before Wisdom folded, every branch its own page', () => {
   const p = project();

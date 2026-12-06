@@ -18,6 +18,7 @@ import { relink, setSync, syncOn, syncSpecs, workflowText, writeWorkflow, workfl
 import { githubApi, repositoryFromUrl } from '../src/team/github.js';
 import { setModel } from '../src/team/guides.js';
 import { wisdomVersion } from '../src/setup/doctor.js';
+import { startTeam, unattended } from '../src/setup/setup.js';
 import { observeSession, openSession } from './session.js';
 
 /** Commit links, with real git throughout: real repositories, commits, amends, rebases, hooks
@@ -860,22 +861,24 @@ test('team sync: two lines in the fetch list and nothing else; git pull brings l
 
 // ---------- the CLI ----------
 
-test('CLI: with no terminal to ask in, team init writes no workflow and team sync changes nothing; relink and sync answer in plain words', { skip: !hasGit }, () => {
+test('CLI: with no terminal to ask in, starting team mode writes no workflow and team sync changes nothing; relink and sync answer in plain words', { skip: !hasGit }, async () => {
   const root = tempRoot('links-cli');
   try {
     const origin = bare(root);
     const me = person(root, 'me', origin, false);
     edit(me, 'a.ts', () => 'a\n', 'start'); me.git('push', '-q', 'origin', 'main');
     const run = (...args: string[]) => spawnSync(process.execPath, [cli, ...args, '--cwd', me.dir], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-    const init = run('team', 'init');
-    assert.equal(init.status, 0, init.stderr);
-    assert.match(init.stdout, /Not written \(no terminal to ask in\)\. A GitHub Actions job .* is in docs\/team\.md#ci/);
+    // wisdom team init is gone (policy 5.34): connect asks, and starts team mode with this.
+    assert.match(run('team', 'init').stderr, /^wisdom team init is gone: wisdom connect asks whether this repo shares sessions with a team\./);
+    const said: string[] = [];
+    await startTeam(me.dir, { say: line => said.push(line), ask: unattended }, async () => assert.fail('no deploy'));
+    assert.match(said.join('\n'), /Not written \(no one to ask\): without it, merges made on GitHub stay unlinked until someone runs wisdom team relink \(docs\/team\.md#ci\)\./);
     assert.equal(fs.existsSync(workflowFile(me.dir)), false);
     assert.match(run('team', 'sync').stdout, /git pull does not bring the team's commit links and records from origin\. Change it with: wisdom team sync on\|off/);
     assert.match(run('team', 'sync', 'on').stdout, /^Added two lines in \.git\/config \(remote\.origin\.fetch\)/);
     assert.match(run('team', 'sync', 'off').stdout, /^Removed Wisdom's two lines/);
     assert.match(run('team', 'relink').stderr, /Use: wisdom team relink --range <base>\.\.<head>, or --commit-map/);
-    assert.match(run('team', 'sync', '--range', 'a..b').stderr, /--range and --commit-map apply only to team relink/);
+    assert.match(run('team', 'sync', '--range', 'a..b').stderr, /--range applies only to team check and team relink, --commit-map only to team relink/);
     // The workflow, written on a yes: after each push to the default branch, with what it may do.
     const file = writeWorkflow(me.dir, 'main')!;
     const text = fs.readFileSync(file, 'utf8');
