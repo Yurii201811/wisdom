@@ -11,7 +11,7 @@ What doesn't work yet, what can't work, and roughly how much effort each one nee
 | Each project stands alone | By design, each project has its own daemon, Usage and Commits pages and address, and there is no view across projects. | By design |
 | The daemon starts and stops in the terminal | Usage deletes sessions and repairs hooks, but it is served by the daemon, so it can't start it and stopping it would close the page. | By design |
 | At most about 20 projects running at once | Each running project takes three ports (the daemon, Usage, Commits), and each stays in memory. | L |
-| No search | You read one session at a time. | L |
+| Search matches words | `wisdom glance --search` finds words, not meaning, and not misspelled ones; an agent adds the synonyms. The words of a message whose file cannot be read are missing without a note. Tool output, patches and thinking are not searched, and Usage has no search box. | M |
 | Delete only in Usage | Sessions are deleted from Usage; there is no command for it in the terminal. | S |
 | An asked session only reads | With `wisdom ask`, the session reads and replies, held to reading by its harness; the work goes on when you continue it with the command it prints (the agent's own resume). Verified with Claude Code and Codex (whose hooks must be trusted first). Pi can't be asked, since it reads only through its shell. Only Claude Code tells its shell which session it is in (from Codex or Pi, pass `--source`). | M |
 | Connected recording has limits | With `wisdom connect`, Claude Code and Pi record only when started in the project's top folder; Codex needs the project trusted and Wisdom's hooks reviewed once, and ignores them in a git worktree. A session started in a subfolder is read later from its session file, without live detail. An agent whose project settings file git tracks is not recorded. | M |
@@ -65,6 +65,6 @@ What a harness does not report cannot be read: thinking a provider encrypts, too
 
 ### Not implemented
 
-LLM-inferred intent, candidate-bound test certification, fixed code review snapshots, automatic multi-agent attribution, and search. Reverse search from a line of code to the turn that produced it is planned for multi-agent work.
+LLM-inferred intent, candidate-bound test certification, fixed code review snapshots, and automatic multi-agent attribution. Reverse search from a line of code to the turn that produced it is planned for multi-agent work.
 
 Limits specific to one harness are in [harnesses](harnesses.md).
