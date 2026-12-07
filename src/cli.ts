@@ -5,7 +5,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createInterface } from 'node:readline/promises';
-import { call, connectionAt, ensureDaemon, startDetached } from './service/client.js';
+import { SEARCH_WAIT, call, connectionAt, ensureDaemon, startDetached } from './service/client.js';
 import { startDaemon, type Connection } from './service/daemon.js';
 import { diagnose, formatChecks, wisdomVersion } from './setup/doctor.js';
 import { handoffPrompt, harnessByCommand, planHandoff } from './sessions/handoff.js';
@@ -360,7 +360,8 @@ async function main(): Promise<void> {
   const reading = { from: number('--from', values.from), at: number('--at', values.at) };
   if (command === 'open' && !first) throw new Error('Use: wisdom open POSITION --capture CAPTURE|latest');
   const input = command === 'glance' ? { capture: first, glance: true, commit: values.commit, search: values.search, file: values.file, since: values.since, ...reading } : { capture: values.capture, open: first, ...reading };
-  console.log((await call(await ensureDaemon(dataDir), '/ledger', input)).text);
+  // A search may build its index first: the first one after a start reads every session.
+  console.log((await call(await ensureDaemon(dataDir), '/ledger', input, values.search || values.file !== undefined ? SEARCH_WAIT : undefined)).text);
 }
 
 /** What the running service is, in the same words whichever command asked. */

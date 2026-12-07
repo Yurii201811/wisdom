@@ -1,7 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { ledgerSchema } from '../core/schema.js';
-import { call } from './client.js';
+import { SEARCH_WAIT, call } from './client.js';
 import type { Connection } from './daemon.js';
 
 export function createLedgerMcp(connection: Connection): McpServer {
@@ -19,7 +19,7 @@ export function createLedgerMcp(connection: Connection): McpServer {
     inputSchema: ledgerSchema.shape,
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
   }, async args => {
-    try { return { content: [{ type: 'text', text: (await call(connection, '/ledger', args)).text }] }; }
+    try { return { content: [{ type: 'text', text: (await call(connection, '/ledger', args, args.search || args.file !== undefined ? SEARCH_WAIT : undefined)).text }] }; }
     catch (error) { return { isError: true, content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }] }; }
   });
   return server;

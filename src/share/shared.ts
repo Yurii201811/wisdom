@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Captures } from '../record/captures.js';
 import { LedgerDatabase } from '../storage/database.js';
-import { ledger } from '../read/discovery.js';
+import { ledger, prepareSearch } from '../read/discovery.js';
 import { Ledger, hash, writeJson } from '../storage/ledger.js';
 import type { ViewRequest } from '../core/schema.js';
 import { readShare, type ShareFile } from './share.js';
@@ -207,13 +207,16 @@ function holds(store: SessionStore, ref: string): boolean {
 /** A ledger read goes to whichever store holds the session: this project's own first, then
  * shared copies. `latest` and the plain session list belong to this project.
  */
-export function readLedger(captures: Captures, library: SharedLibrary, input: unknown): string {
+export async function readLedger(captures: Captures, library: SharedLibrary, input: unknown): Promise<string> {
   const ref = (input as { capture?: unknown })?.capture;
   const store = typeof ref === 'string' && ref !== 'latest' && !holds(captures, ref) ? library.owner(ref) : undefined;
   // A commit's steps can be in this project's sessions or in teammates' fetched copies.
   const stores = (id: string) => captures.database.manifests().some(m => m.captureId === id) ? captures
     : library.all.find(shared => shared.ids.includes(id));
-  return store ? ledger(store, input) : ledger(captures, input, library.sessions(), stores);
+  if (store) return ledger(store, input);
+  // A search builds its index first, letting other requests in between sessions.
+  await prepareSearch(captures, input, library.sessions(), stores);
+  return ledger(captures, input, library.sessions(), stores);
 }
 
 /** A dashboard read, routed the same way. Exports stay with this project's own sessions. */

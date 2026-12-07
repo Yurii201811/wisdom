@@ -4,7 +4,7 @@ import type { SessionStore, SharedInfo, SharedSession } from '../storage/store.j
 import { ledgerSchema, type LedgerRecord, type LedgerRequest, type Manifest } from '../core/schema.js';
 import { EvidenceReader, evidenceVersion } from '../storage/evidence.js';
 import { betterResult, conversation, type Change, type Subagent, type TurnItem } from './conversation.js';
-import { SearchIndex, type SearchSession, type SearchTurn } from './search.js';
+import { SearchIndex, type KeptTurn, type SearchHit, type SearchSession, type SearchTurn } from './search.js';
 import { adapter, sessionPlace } from '../harnesses/index.js';
 import { agentWork, explainsAll, projectOf, readCommit, toRecord, windowStart, windowTurns, workFor, type CommitInfo, type CommitRecord, type RecordStep, type Target } from '../team/commits.js';
 import { gitText, patchId, readFile, readPolicy, recordRef, recordText, refSafe } from '../team/gitrefs.js';
@@ -362,51 +362,108 @@ function glance(context: Context, from?: number): string {
 
 /** Results on one page, four lines each. */
 const PAGE = 10, RESULT = 4;
-/** `now` follows the newest version. `old` is the last older version searched, so reading on at a
- * pinned version never undoes `now`. */
-const indexes = new WeakMap<SessionStore, { now: SearchIndex; old?: { version: number; index: SearchIndex } }>();
+/** How many answered searches are kept, so reading on through their pages searches nothing again. */
+const KEPT_ANSWERS = 20;
 
-function searchIndexes(captures: SessionStore) {
-  return indexes.get(captures) ?? indexes.set(captures, { now: new SearchIndex() }).get(captures)!;
+/** A search answered at one version: its lines, each result's text filled in as its page is read.
+ * A result's text comes from its row in `index`; a row still there is the same turn at the same
+ * text, since a changed turn gets a new row and a row number is never given twice. */
+interface Answer { index: SearchIndex; lines: string[]; head: number; hits: SearchHit[]; filled: boolean[]; render: (hit: SearchHit) => string }
+
+/** `now` follows the newest version; it is built by the first search, not before. `old` is the
+ * last older version searched with no kept answer, so reading on at a pinned version never undoes
+ * `now`. `answers` are the last searches answered, by request and version. */
+interface Held { now: SearchIndex; old?: { version: number; index: SearchIndex }; answers: Map<string, Answer>; building?: Promise<void> }
+const indexes = new WeakMap<SessionStore, Held>();
+
+function searchIndexes(captures: SessionStore): Held {
+  return indexes.get(captures) ?? indexes.set(captures, { now: new SearchIndex(), answers: new Map() }).get(captures)!;
 }
 
-/** After a deletion: only these sessions stay in memory. */
+/** After a deletion or a fetch: only these sessions stay in memory, and no kept answer survives. */
 export function keepSearched(captures: SessionStore, ids: string[]): void {
   const held = indexes.get(captures);
   if (!held) return;
+  held.answers.clear();
   held.now.keep(new Set(ids));
   held.old?.index.keep(new Set(ids));
 }
 
-/** Read one more of this project's sessions into its search index, so a search never waits for
- * them all (and the daemon, meanwhile, for the search). False when every one is in. */
-export function warmSearch(captures: SessionStore): boolean {
-  return searchIndexes(captures).now.warm(searchSessions(captures.database.manifests().map(m => ({ id: m.captureId, store: captures })), captures, captures.database.revision));
+type Source = { id: string; store: SessionStore };
+
+/** This project's sessions, and the shared copies of sessions it did not record itself. */
+function searchSources(captures: SessionStore, shared: SharedSession[], stores: (id: string) => SessionStore | undefined): Source[] {
+  const own = captures.database.manifests().map(m => m.captureId);
+  // A shared copy's versions are its own: it is read as it was imported. This project's own recording of a session is the one shown.
+  const copies = shared.filter(s => !own.includes(s.captureId));
+  return [...own.map(id => ({ id, store: captures })), ...copies.flatMap(s => { const store = stores(s.captureId); return store ? [{ id: s.captureId, store }] : []; })];
 }
 
-function searchSessions(sources: { id: string; store: SessionStore }[], captures: SessionStore, version: number): SearchSession[] {
+function searchSessions(sources: Source[], captures: SessionStore, version: number): SearchSession[] {
   const versions = new Map<SessionStore, Map<string, number>>();
   return sources.flatMap(({ id, store }) => {
     const at = store === captures ? version : store.database.revision;
     const newest = (versions.get(store) ?? versions.set(store, store.database.sessionVersions(at)).get(store)!).get(id);
     return newest === undefined ? [] : [{ id, stamp: `${store.dataDir}@${newest}`,
-      turns: () => searchTurns({ captures: store, version: at, manifest: store.get(id).manifest, reader: new EvidenceReader(store) }) }];
+      turns: held => searchTurns({ captures: store, version: at, manifest: store.get(id).manifest, reader: new EvidenceReader(store) }, held) }];
   });
+}
+
+/** The same search at the same version, over the same shared copies: the same answer. */
+function answerKey(request: LedgerRequest, version: number, sources: Source[], captures: SessionStore): string {
+  const copies = sources.filter(s => s.store !== captures).map(s => `${s.id}@${s.store.database.revision}`);
+  return JSON.stringify([request.search ?? [], request.file ?? null, request.since ?? null, version, copies]);
+}
+
+/** Before a search, in the daemon: bring the index up to the newest version one session at a
+ * time, letting hooks and other requests in between, so the first search after a start does not
+ * hold everything else up while it reads every session. Searches that arrive meanwhile wait for
+ * the same build. Nothing to do when the request is a kept answer's next page. */
+export async function prepareSearch(captures: SessionStore, input: unknown, shared: SharedSession[] = [],
+  stores: (id: string) => SessionStore | undefined = () => undefined): Promise<void> {
+  const parsed = ledgerSchema.safeParse(input);
+  if (!parsed.success) return;
+  const request = parsed.data;
+  if (!request.glance || request.capture || request.commit !== undefined || (!request.search && request.file === undefined)) return;
+  const held = searchIndexes(captures);
+  const sources = searchSources(captures, shared, stores);
+  const version = request.at ?? captures.database.revision;
+  if (held.answers.has(answerKey(request, version, sources, captures))) return;
+  held.building ??= (async () => {
+    const wanted = searchSessions(sources, captures, captures.database.revision);
+    held.now.keep(new Set(wanted.map(s => s.id)));
+    for (const session of wanted) {
+      held.now.refresh(session);
+      await new Promise(resolve => setImmediate(resolve));
+    }
+  })().finally(() => { held.building = undefined; });
+  await held.building;
 }
 
 /** Turns across sessions that hold the words, or changed the file, best first. Each result
  * names the position that opens it; the turn itself is the evidence. */
 function searchGlance(captures: SessionStore, version: number, request: LedgerRequest, shared: SharedSession[],
   stores: (id: string) => SessionStore | undefined): string {
-  const own = captures.database.manifests().map(m => m.captureId);
-  // A shared copy's versions are its own: it is read as it was imported. This project's own recording of a session is the one shown.
-  const copies = shared.filter(s => !own.includes(s.captureId));
-  const sources = [...own.map(id => ({ id, store: captures })), ...copies.flatMap(s => { const store = stores(s.captureId); return store ? [{ id: s.captureId, store }] : []; })];
+  const sources = searchSources(captures, shared, stores);
   const held = searchIndexes(captures);
+  const key = answerKey(request, version, sources, captures);
+  const kept = held.answers.get(key);
+  if (kept) {
+    const text = answerPage(kept, request, version);
+    if (text !== undefined) {
+      held.answers.delete(key); held.answers.set(key, kept);
+      return text;
+    }
+    held.answers.delete(key);
+  }
   const wanted = searchSessions(sources, captures, version);
   let index = held.now;
   if (version < captures.database.revision) {
-    if (held.old?.version !== version) held.old = { version, index: new SearchIndex() };
+    if (held.old?.version !== version) {
+      // Answers read from the index being replaced go with it, so no more than one old index is ever held.
+      for (const [k, answer] of held.answers) if (answer.index === held.old?.index) held.answers.delete(k);
+      held.old = { version, index: new SearchIndex() };
+    }
     index = held.old.index;
   }
   index.sync(wanted, index === held.now ? undefined : held.now);
@@ -423,32 +480,74 @@ function searchGlance(captures: SessionStore, version: number, request: LedgerRe
   if (hits.length) lines.push(`To read one, open its position, such as ${JSON.stringify({ capture: name(hits[0].session), open: hits[0].position })}. A result says where the words are, not that it answers the question.`);
   lines.push('');
   const head = lines.length;
-  // Continuing reads the page it names; only those results need their text.
-  const first = Math.max(0, (request.from ?? 1) - 1 - head);
-  const shownFrom = Math.floor(first / RESULT), shownTo = (Math.floor(first / (PAGE * RESULT)) + 1) * PAGE;
-  hits.forEach((hit, i) => {
+  const render = (hit: SearchHit) => {
+    const match = index.snippet(hit);
+    return `${INDENT}match     ${match ? `${match.from === 'files' ? 'changed file' : match.from === 'commands' ? 'command' : match.from}${hit.match!.all ? '' : ' (some of the words)'}: ${match.text}` : 'changed the file'}`;
+  };
+  hits.forEach(hit => {
     const store = storeOf.get(hit.session)!;
     const harness = store.get(hit.session).manifest.harness;
-    const match = i >= shownFrom && i < shownTo ? index.snippet(hit) : undefined;
+    // The match line is filled in when its page is read (`answerPage`).
     lines.push(`${hit.position} in ${name(hit.session)}  ${harness}  ${minute(hit.at)}${store.shared ? `  shared copy from ${store.shared.project}` : ''}${hit.unfinished ? ' · not finished at this version' : ''} · ${hit.facts}`,
-      `${INDENT}${hit.label.padEnd(8)}  ${start(hit.input)}`,
-      `${INDENT}match     ${match ? `${match.from === 'files' ? 'changed file' : match.from === 'commands' ? 'command' : match.from}${hit.match!.all ? '' : ' (some of the words)'}: ${match.text}` : 'changed the file'}`, '');
+      `${INDENT}${hit.label.padEnd(8)}  ${start(hit.input)}`, `${INDENT}match     changed the file`, '');
   });
   if (!hits.length) lines.push('No turn matches. Try other words, fewer words, or a file name.');
+  const answer: Answer = { index, lines, head, hits, filled: hits.map(() => false), render };
+  // A turn still going is the one most likely to change before its page is read: its text now.
+  hits.forEach((hit, i) => { if (hit.unfinished) fill(answer, i); });
+  const text = answerPage(answer, request, version)!;
+  held.answers.set(key, answer);
+  while (held.answers.size > KEPT_ANSWERS) held.answers.delete(held.answers.keys().next().value!);
+  return text;
+}
+
+function fill(answer: Answer, i: number): void {
+  answer.lines[answer.head + i * RESULT + 2] = answer.render(answer.hits[i]);
+  answer.filled[i] = true;
+}
+
+/** The page of a kept answer this request reads, its results' text filled in first. Undefined
+ * when one of them changed since (its row is gone): the search is then run again at its version. */
+function answerPage(answer: Answer, request: LedgerRequest, version: number): string | undefined {
+  // Continuing reads the page it names; only those results need their text.
+  const first = Math.max(0, (request.from ?? 1) - 1 - answer.head);
+  const shownFrom = Math.floor(first / RESULT), shownTo = Math.min(answer.hits.length, (Math.floor(first / (PAGE * RESULT)) + 1) * PAGE);
+  for (let i = shownFrom; i < shownTo; i++) {
+    if (answer.filled[i]) continue;
+    if (!answer.index.has(answer.hits[i].row)) return undefined;
+    fill(answer, i);
+  }
   const { from: _from, ...again } = request;
-  return respond(lines, request.from, { ...again, at: version }, { head, size: PAGE * RESULT });
+  return respond([...answer.lines], request.from, { ...again, at: version }, { head: answer.head, size: PAGE * RESULT });
 }
 
 const start = (text: string) => { const flat = text.replace(/\s+/g, ' ').trim(); return flat.length > 160 ? flat.slice(0, 160) + '…' : flat || '(no text)'; };
 
 /** What search reads of each turn: the input, every reply, the commands run and the names of
  * the files changed, its subagents' included. Tool outputs, patches and thinking are not searched. */
-function searchTurns(context: Context): SearchTurn[] {
+function searchTurns(context: Context, held: ReadonlyMap<string, string> = new Map()): (SearchTurn | KeptTurn)[] {
   const { turns, agentTurn, records } = shape(context);
   const settled = records.filter(r => r.type === 'agent_settled' && !r.agentId);
+  // Each record to the turn it belongs to, in one pass: its own, or its subagent's turn.
+  const place = new Map(turns.map((turn, i) => [turn.id, i]));
+  const owned: LedgerRecord[][] = turns.map(() => []);
+  for (const r of records) {
+    const i = place.get((r.agentId ? agentTurn.get(r.agentId) : r.requestId) ?? '');
+    if (i !== undefined) owned[i].push(r);
+  }
   return turns.map((turn, i) => {
-    const main = records.filter(r => !r.agentId && r.requestId === turn.id);
-    const own = records.filter(r => r.agentId ? agentTurn.get(r.agentId) === turn.id : r.requestId === turn.id);
+    const own = owned[i];
+    const position = `t${i + 1}`;
+    const unfinished = i === turns.length - 1 && !settled.some(r => r.seq > turn.seq) && calls(own).pending > 0;
+    // Everything read of a turn comes from the turn and its own records, and records are only ever
+    // added (their files never change): so the turn, its place, how many records it has, its newest
+    // one and whether it is finished say whether it changed. A subagent found to belong to another
+    // turn moves records between turns, and changes both. The next turn's input names this one as
+    // its parent, so it counts among its records, though nothing of it is read here: left out.
+    const counted = own.filter(r => r.type !== 'input');
+    const key = [turn.id, counted.length, counted.reduce((newest, r) => Math.max(newest, r.seq), 0), unfinished].join(':');
+    if (held.get(position) === key) return { position, key, kept: true as const };
+    const main = own.filter(r => !r.agentId && r.requestId === turn.id);
     const replies = main.filter(r => ['message', 'source_record'].includes(r.type) && r.summary).map(r => {
       try { return context.reader.read(r, 'content') ?? r.summary; } catch { return r.summary; }
     });
@@ -458,10 +557,10 @@ function searchTurns(context: Context): SearchTurn[] {
       // Reading Wisdom is not work on the subject: its searches would find themselves.
       .filter(command => command && !wisdomCommand.test(command));
     const files = [...new Set(own.filter(r => r.type === 'file_change' && r.path).map(r => r.path!))];
-    return { position: `t${i + 1}`, at: turn.sourceTimestamp ?? turn.observedAt, label: inLabel(turn),
+    return { position, key, at: turn.sourceTimestamp ?? turn.observedAt, label: inLabel(turn),
       facts: [callFacts(own, false), files.length ? `changed ${files.slice(0, 3).join(', ')}${files.length > 3 ? ` and ${plural(files.length - 3, 'more file')}` : ''}` : 'no changes'].join(' · '),
       input: String(json(context, turn)?.text ?? ''), reply: [...replies, ...(typeof final === 'string' ? [final] : [])].join('\n'),
-      commands: commands.join('\n'), files, unfinished: i === turns.length - 1 && !settled.some(r => r.seq > turn.seq) && calls(own).pending > 0 };
+      commands: commands.join('\n'), files, unfinished };
   });
 }
 

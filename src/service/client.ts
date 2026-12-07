@@ -13,6 +13,9 @@ export function connectionAt(dataDir: string): Connection {
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
 
+/** How long a search may take: the first one after a start builds its index from every session. */
+export const SEARCH_WAIT = 10 * 60_000;
+
 export async function call(connection: Connection, route: string, input?: unknown, timeoutMs = 30000): Promise<any> {
   let response: Response | undefined;
   for (let attempt = 0; !response; attempt++) {

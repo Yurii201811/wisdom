@@ -7,21 +7,23 @@ import { randomUUID } from 'node:crypto';
 import { startDaemon } from '../src/service/daemon.js';
 import { call } from '../src/service/client.js';
 import { SearchIndex } from '../src/read/search.js';
-import { ledger, warmSearch } from '../src/read/discovery.js';
+import { ledger } from '../src/read/discovery.js';
+import { ReadStore } from '../src/storage/readstore.js';
 import { closeSession, observeSession, openSession } from './session.js';
 
 const day = new Date().toISOString().slice(0, 10);
 
 async function project(run: (box: { root: string; workspace: string; daemon: Awaited<ReturnType<typeof startDaemon>>;
   turn: (session: string, input: string, reply: string, options?: { command?: string; file?: string; settle?: boolean; pending?: boolean }) => Promise<void>;
-  open: (session: string) => Promise<void>; find: (request: object) => Promise<string> }) => Promise<void>) {
+  open: (session: string) => Promise<void>; find: (request: object) => Promise<string>;
+  send: (session: string, type: string, extra?: object) => Promise<unknown>; data: string }) => Promise<void>) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'wisdom-search-')));
   const workspace = path.join(root, 'project'); fs.mkdirSync(workspace);
   const daemon = await startDaemon(path.join(root, 'data'), 0);
   const c = daemon.connection;
   const send = (session: string, type: string, extra: object = {}) => observeSession(c, session, { observationId: randomUUID(), type, ...extra });
   try {
-    await run({ root, workspace, daemon,
+    await run({ root, workspace, daemon, send, data: path.join(root, 'data'),
       open: async session => { await openSession(c, { harness: 'claude-code', sessionId: session, workspaceRoot: workspace, source: null }); },
       find: async request => (await call(c, '/ledger', { glance: true, ...request })).text,
       turn: async (session, input, reply, { command, file, settle = true, pending = false } = {}) => {
@@ -139,13 +141,10 @@ test('a deleted session is gone from search', () => project(async ({ open, turn,
   assert.match(await find({ search: ['walrus'] }), /No turn matches/);
 }));
 
-test('commands that read Wisdom are not searched, and warming reads each session once', () => project(async ({ open, turn, find, daemon }) => {
+test('commands that read Wisdom are not searched', () => project(async ({ open, turn, find }) => {
   await open('aaaaaaaa-1'); await open('bbbbbbbb-2');
   await turn('aaaaaaaa-1', 'look it up', 'ok', { command: 'wisdom glance --search walrus' });
   await turn('bbbbbbbb-2', 'x', 'y');
-  let reads = 0;
-  while (warmSearch(daemon.captures)) reads++;
-  assert(reads <= 2); // the daemon may have warmed some already
   assert.match(await find({ search: ['walrus'] }), /No turn matches/);
 }));
 
@@ -186,9 +185,10 @@ test('a session that cannot be read is named, and the others are still searched'
   const text = await find({ search: ['walrus'] });
   assert.deepEqual(places(text), ['aaaaaaaa t1']);
   assert.match(text, /^not searched: session bbbbbbbb-2, which could not be read: .+$/m);
-  // Reading ahead does not try it again and again.
-  while (warmSearch(daemon.captures));
   sql.prepare("DELETE FROM records WHERE id='damaged'").run();
+  // The same search at the same version is the same answer: read again once the version moves.
+  assert.equal(await find({ search: ['walrus'] }), text);
+  await turn('aaaaaaaa-1', 'something else', 'done');
   const again = await find({ search: ['walrus'] });
   assert.equal(places(again).length, 2);
   assert.doesNotMatch(again, /not searched/);
@@ -231,11 +231,143 @@ test('deleting a session drops it from every index, without waiting for a search
   await turn('bbbbbbbb-2', 'stays', 'done');
   const at = Number(/version (\d+)/.exec(await find({ search: ['walrus'] }))![1]);
   await turn('bbbbbbbb-2', 'later', 'done');
-  await find({ search: ['walrus'], at });
+  // Other words than the kept answer's, so this one is searched in an index of that version.
+  await find({ search: ['stays'], at });
   await closeSession(daemon.connection, 'aaaaaaaa-1');
   const kept: string[][] = [];
   const keep = SearchIndex.prototype.keep;
   t.mock.method(SearchIndex.prototype, 'keep', function (this: SearchIndex, ids: Set<string>) { kept.push([...ids]); keep.call(this, ids); });
   await call(daemon.connection, '/delete', { sessions: ['aaaaaaaa-1'] });
   assert.deepEqual(kept, [['bbbbbbbb-2'], ['bbbbbbbb-2']]);
+}));
+
+/** Which turns the search index reads (not keeps), and how many times it searches. */
+function watchIndex(t: import('node:test').TestContext) {
+  const seen = { read: [] as string[], searches: 0 };
+  const proto = SearchIndex.prototype as any;
+  const write = proto.write, find = proto.find;
+  t.mock.method(proto, 'write', function (this: unknown, gone: string[], changed: any[]) {
+    for (const s of changed) for (const turn of s.read) if (!('kept' in turn)) seen.read.push(`${s.id.slice(0, 8)} ${turn.position}`);
+    return write.call(this, gone, changed);
+  });
+  t.mock.method(proto, 'find', function (this: unknown, query: unknown) { seen.searches++; return find.call(this, query); });
+  return seen;
+}
+
+const versionOf = (text: string) => Number(/version (\d+)/.exec(text)![1]);
+
+test('no index is built before the first search, and a later search reads only the turns that changed', t => project(async ({ open, turn, find }) => {
+  const seen = watchIndex(t);
+  await open('aaaaaaaa-1'); await open('bbbbbbbb-2');
+  await turn('aaaaaaaa-1', 'walrus one', 'ok'); await turn('aaaaaaaa-1', 'walrus two', 'ok');
+  await turn('bbbbbbbb-2', 'tusk', 'ok');
+  // The daemon's ticks run meanwhile, and read nothing ahead.
+  await new Promise(resolve => setTimeout(resolve, 1200));
+  assert.deepEqual(seen.read, []);
+  await find({ search: ['walrus'] });
+  assert.deepEqual(seen.read.sort(), ['aaaaaaaa t1', 'aaaaaaaa t2', 'bbbbbbbb t1']);
+  seen.read = [];
+  await turn('aaaaaaaa-1', 'walrus three', 'ok');
+  assert.deepEqual(places(await find({ search: ['walrus'] })).sort(), ['aaaaaaaa t1', 'aaaaaaaa t2', 'aaaaaaaa t3']);
+  assert.deepEqual(seen.read, ['aaaaaaaa t3'], 'only the new turn is read; the other session not at all');
+  seen.read = [];
+  assert.equal(places(await find({ search: ['tusk'] })).length, 1);
+  assert.deepEqual(seen.read, [], 'nothing changed, nothing read');
+}));
+
+test('reading on through a search\'s pages searches nothing again, though the version moved', t => project(async ({ open, turn, find, data }) => {
+  await open('aaaaaaaa-1'); await open('bbbbbbbb-2');
+  for (let i = 0; i < 14; i++) await turn('aaaaaaaa-1', 'walrus walrus', 'walrus');
+  await turn('bbbbbbbb-2', 'a much longer sentence that mentions a walrus only once among many other words', 'ok');
+  const first = await find({ search: ['walrus'] });
+  // The agent that searched goes on working: the version moves before it reads on.
+  await turn('bbbbbbbb-2', 'walrus again', 'ok');
+  const fresh = new ReadStore(data);
+  try {
+    const revision = fresh.database.revision;
+    const seen = watchIndex(t);
+    const read: { request: { at: number }; page: string }[] = [];
+    for (let page = first; ;) {
+      const next = /continue: (\{.*\})$/.exec(page);
+      if (!next) break;
+      const request = JSON.parse(next[1]);
+      page = await find(request);
+      read.push({ request, page });
+    }
+    assert(read.length >= 1);
+    assert(read.every(({ request }) => request.at < revision), 'each page is read at an older version');
+    assert.equal(seen.searches, 0, 'no page searched again');
+    assert.deepEqual(seen.read, []);
+    t.mock.restoreAll();
+    // Each page is the text a search from nothing at that version gives.
+    for (const { request, page } of read) assert.equal(page, ledger(fresh, request));
+  } finally { fresh.close(); }
+}));
+
+test('a kept answer whose turn changed before its page is read is searched again at its version', t => project(async ({ open, turn, find, data }) => {
+  await open('aaaaaaaa-1');
+  for (let i = 0; i < 14; i++) await turn('aaaaaaaa-1', 'walrus walrus', 'walrus');
+  const first = await find({ search: ['walrus'] });
+  await turn('aaaaaaaa-1', 'later', 'ok');
+  const request = JSON.parse(/continue: (\{.*\})$/.exec(first)![1]);
+  const seen = watchIndex(t);
+  t.mock.method(SearchIndex.prototype, 'has', () => false);
+  const page = await find(request);
+  assert.equal(seen.searches, 1, 'searched again');
+  const fresh = new ReadStore(data);
+  try { assert.equal(page, ledger(fresh, request)); } finally { fresh.close(); }
+}));
+
+test('a turn read again gets a new row, and a row number is never given twice', () => {
+  const index = new SearchIndex();
+  const session = (stamp: string, reply: string) => ({ id: 'a', stamp, turns: (held: ReadonlyMap<string, string>) => [
+    held.get('t1') === 'k1' ? { position: 't1', key: 'k1', kept: true as const } : { position: 't1', key: 'k1', at: '2026-01-01', label: 'in', facts: '', input: 'walrus', reply: '', commands: '', files: [], unfinished: false },
+    { position: 't2', key: reply, at: '2026-01-02', label: 'in', facts: '', input: 'walrus', reply, commands: '', files: [], unfinished: false }] });
+  index.sync([session('1', 'tusk')]);
+  const before = index.find({ phrases: ['walrus'] });
+  const [t1, t2] = ['t1', 't2'].map(p => before.find(h => h.position === p)!.row);
+  index.sync([session('2', 'kelp')]);
+  assert(index.has(t1), 'an unchanged turn keeps its row');
+  assert(!index.has(t2), 'a changed turn loses its row');
+  const now = index.find({ phrases: ['walrus'] }).find(h => h.position === 't2')!.row;
+  assert(now > t2);
+  assert.deepEqual(index.find({ phrases: ['kelp'] }).map(h => h.position), ['t2']);
+  assert.deepEqual(index.find({ phrases: ['tusk'] }), []);
+});
+
+test('reading only the turns that changed always gives what reading everything gives', () => project(async ({ open, turn, find, send, data, workspace }) => {
+  const ids = ['aaaaaaaa-1', 'bbbbbbbb-2', 'cccccccc-3'];
+  for (const id of ids) await open(id);
+  const words = ['walrus', 'tusk', 'kelp', 'seal'];
+  let seed = 7;
+  const pick = <T>(list: T[]) => { seed = (seed * 1103515245 + 12345) % 2147483648; return list[(seed >> 8) % list.length]; };
+  const pending = new Map<string, string>();
+  for (let step = 0; step < 40; step++) {
+    const id = pick(ids), word = pick(words), action = pick(['turn', 'pending', 'finish', 'command', 'file']);
+    if (action === 'turn') await turn(id, `${word} asked`, `${pick(words)} answered`);
+    else if (action === 'pending' && !pending.has(id)) {
+      const call = randomUUID();
+      await send(id, 'input', { data: { text: `${word} pending` } });
+      await send(id, 'tool_started', { toolCallId: call, toolName: 'Bash', data: { input: { command: `grep ${word}` } } });
+      pending.set(id, call);
+    } else if (action === 'finish' && pending.has(id)) {
+      await send(id, 'tool_finished', { toolCallId: pending.get(id), toolName: 'Bash', isError: false, data: { content: 'x' } });
+      await send(id, 'agent_settled', { data: { lastAssistantMessage: `${word} settled` } });
+      pending.delete(id);
+    } else if (action === 'command') {
+      // A call in the turn already going: an older turn's records grow.
+      const call = randomUUID();
+      await send(id, 'tool_started', { toolCallId: call, toolName: 'Bash', data: { input: { command: `echo ${word}` } } });
+      await send(id, 'tool_finished', { toolCallId: call, toolName: 'Bash', isError: false, data: { content: 'x' } });
+    } else if (action === 'file') {
+      fs.mkdirSync(path.join(workspace, 'src'), { recursive: true });
+      await turn(id, `${word} edit`, 'ok', { file: `src/${word}.ts` });
+    }
+    for (const request of [{ search: [pick(words), `${pick(words)} ${pick(words)}`] }, { file: 'src/' }]) {
+      const text = await find(request);
+      const fresh = new ReadStore(data);
+      try { assert.equal(text, ledger(fresh, { glance: true, ...request, at: versionOf(text) }), `step ${step} (${action})`); }
+      finally { fresh.close(); }
+    }
+  }
 }));

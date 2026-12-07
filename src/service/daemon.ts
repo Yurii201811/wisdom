@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { backups, repair, repairTargets, restore } from '../setup/repair.js';
-import { keepSearched, warmSearch } from '../read/discovery.js';
+import { keepSearched } from '../read/discovery.js';
 import { Captures } from '../record/captures.js';
 import { SharedLibrary, readLedger, readView } from '../share/shared.js';
 import { hookSchema, viewSchema } from '../core/schema.js';
@@ -143,7 +143,7 @@ export async function startDaemon(dataDir: string, port = 7434, options: { dashb
       }
       if (request.method !== 'POST') { send(404, { error: 'Unknown route' }); return; }
       const input = await body(request);
-      if (url.pathname === '/ledger') { send(200, { text: readLedger(captures, library, input) }); return; }
+      if (url.pathname === '/ledger') { send(200, { text: await readLedger(captures, library, input) }); return; }
       if (url.pathname === '/view') { send(200, readView(captures, library, viewSchema.parse(input))); return; }
       if (url.pathname === '/import') { send(200, importShare(captures, library, input)); return; }
       // Every hook and the Pi extension: the session the event names picks its record.
@@ -199,14 +199,9 @@ export async function startDaemon(dataDir: string, port = 7434, options: { dashb
   // A daemon nobody can find must not keep the port: close and fail, so the next start can take it.
   try { writeJson(path.join(dataDir, 'daemon.json'), connection); }
   catch (error) { server.close(); captures.shutdown(); captures.database.close(); fs.unlinkSync(lock); throw error; }
-  // One session a tick: a hook never waits for more than one to be read.
-  let warming = true;
-  timer = setInterval(() => {
-    captures.poll(); library.poll(); watcher.poll();
-    if (!warming) return;
-    try { warming = warmSearch(captures); }
-    catch (error) { warming = false; console.error(`Search could not read every session ahead: ${error instanceof Error ? error.message : error}`); }
-  }, 500);
+  // The search index is not read ahead: the first search builds it (prepareSearch), so a person
+  // who never searches pays nothing for it.
+  timer = setInterval(() => { captures.poll(); library.poll(); watcher.poll(); }, 500);
   // Optional viewer. Started after daemon.json exists, since it reads it to connect.
   if (options.dashboardPort) dashboard = startDashboard(dataDir, options.dashboardPort);
   if (options.commitsPort) commits = startCommits(dataDir, options.commitsPort);

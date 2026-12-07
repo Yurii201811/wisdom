@@ -3,12 +3,18 @@ import { DatabaseSync } from 'node:sqlite';
 /** One turn as search sees it: the words in it, and what its result line says. */
 export interface SearchTurn {
   position: string; at: string; label: string; facts: string;
+  /** Changes whenever anything search reads of the turn could (its records, its place, whether
+   * it is finished). A turn the index holds at the same key is not read again. None: always read. */
+  key?: string;
   input: string; reply: string; commands: string; files: string[];
   /** Still going at this version, by its records alone: the last turn, not reported finished, a call without its result. */
   unfinished: boolean;
 }
-/** A session to search. `stamp` changes whenever what can be read of it does. */
-export interface SearchSession { id: string; stamp: string; turns: () => SearchTurn[] }
+/** A turn the index already holds at this key: kept as it is, not read. */
+export interface KeptTurn { position: string; key: string; kept: true }
+/** A session to search. `stamp` changes whenever what can be read of it does. `turns` is given
+ * the key of each turn the index holds, by position, and returns those unchanged as kept. */
+export interface SearchSession { id: string; stamp: string; turns: (held: ReadonlyMap<string, string>) => (SearchTurn | KeptTurn)[] }
 export interface SearchQuery { phrases: string[]; file?: string; since?: string }
 export interface SearchHit { row: number; session: string; position: string; at: string; label: string; facts: string; input: string; unfinished: boolean;
   /** The words that found it best, and whether the turn holds all of them. Absent without words. */
@@ -25,8 +31,10 @@ const PER_SESSION = 3;
 
 /** Full-text search over turns, in memory: built from the recordings, never stored, so no body
  * has a second copy on disk. A deletion takes its session out at once (`keep`).
- * ponytail: every start reads every session again, one at a time in the background (`warm`);
- * keep the index in a file of its own beside the ledger if that is ever felt.
+ * It is built by the first search, not when the daemon starts, so no one who never searches pays
+ * for it; after that, a session that changed has only its changed turns read again.
+ * ponytail: the first search after a start reads every session; keep the index in a file of its
+ * own beside the ledger if that is ever felt.
  */
 export class SearchIndex {
   private sql = new DatabaseSync(':memory:');
@@ -36,20 +44,39 @@ export class SearchIndex {
 
   constructor() {
     this.sql.exec(`PRAGMA secure_delete=ON;
-      CREATE TABLE turns (row INTEGER PRIMARY KEY, session TEXT, position TEXT, at TEXT, label TEXT, facts TEXT, input TEXT, files TEXT, unfinished INTEGER);
+      -- AUTOINCREMENT: a row number is never given twice, so a kept search result that names a row
+      -- can tell the row is still the same turn at the same text (see has).
+      CREATE TABLE turns (row INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT, position TEXT, key TEXT, at TEXT, label TEXT, facts TEXT, input TEXT, files TEXT, unfinished INTEGER);
       CREATE INDEX turns_session ON turns(session);
       CREATE VIRTUAL TABLE words USING fts5(${columns.join(', ')}, tokenize='porter unicode61');
       -- Without this, FTS5 keeps a deleted turn's words in its index until it next merges.
       INSERT INTO words(words, rank) VALUES('secure-delete', 1);`);
   }
 
-  /** Bring the index to exactly these sessions, reading only those that changed. One that `from`
-   * already holds at the same stamp is copied instead of read. */
+  /** Bring the index to exactly these sessions, reading only those that changed, and of them only
+   * the turns that changed. One that `from` already holds at the same stamp is copied instead of read. */
   sync(sessions: SearchSession[], from?: SearchIndex): void {
     this.keep(new Set(sessions.map(s => s.id)));
     const changed = sessions.filter(s => this.stamps.get(s.id) !== s.stamp)
-      .map(s => from?.stamps.get(s.id) === s.stamp ? { ...s, read: from.turns(s.id), failed: from.failed.get(s.id) } : read(s));
+      .map(s => from?.stamps.get(s.id) === s.stamp ? { ...s, read: from.turns(s.id), failed: from.failed.get(s.id) } : read(s, this.held(s.id)));
     if (changed.length) this.write([], changed);
+  }
+
+  /** Bring one session up to date, leaving the others as they are. */
+  refresh(session: SearchSession): void {
+    if (this.stamps.get(session.id) !== session.stamp) this.write([], [read(session, this.held(session.id))]);
+  }
+
+  /** Whether this row is still in the index: a row is removed when its turn changes, and its
+   * number is never used again. */
+  has(row: number): boolean {
+    return !!this.sql.prepare('SELECT 1 FROM turns WHERE row=?').get(row);
+  }
+
+  /** The key of each turn held for a session, by position. */
+  private held(session: string): Map<string, string> {
+    return new Map((this.sql.prepare('SELECT position, key FROM turns WHERE session=? AND key IS NOT NULL').all(session) as any[])
+      .map(t => [String(t.position), String(t.key)]));
   }
 
   /** Drop every session not named. */
@@ -59,29 +86,31 @@ export class SearchIndex {
   }
 
   private turns(session: string): SearchTurn[] {
-    return (this.sql.prepare(`SELECT t.position, t.at, t.label, t.facts, t.unfinished, ${columns.map(c => `w.${c}`).join(', ')}
+    return (this.sql.prepare(`SELECT t.position, t.key, t.at, t.label, t.facts, t.unfinished, ${columns.map(c => `w.${c}`).join(', ')}
       FROM turns t JOIN words w ON w.rowid=t.row WHERE t.session=? ORDER BY t.row`).all(session) as any[])
-      .map(t => ({ ...t, files: t.files ? t.files.split('\n') : [], unfinished: !!t.unfinished }));
-  }
-
-  /** Read one session not indexed yet, so a first search need not read them all. False when none is left. */
-  warm(sessions: SearchSession[]): boolean {
-    const next = sessions.find(s => !this.stamps.has(s.id));
-    if (next) this.write([], [read(next)]);
-    return !!next;
+      .map(t => ({ ...t, key: t.key ?? undefined, files: t.files ? t.files.split('\n') : [], unfinished: !!t.unfinished }));
   }
 
   private write(gone: string[], changed: Read[]): void {
     this.sql.exec('BEGIN');
     try {
-      for (const id of [...gone, ...changed.map(s => s.id)]) {
-        this.sql.prepare('DELETE FROM words WHERE rowid IN (SELECT row FROM turns WHERE session=?)').run(id);
-        this.sql.prepare('DELETE FROM turns WHERE session=?').run(id);
+      const drop = (where: string, ...values: string[]) => {
+        this.sql.prepare(`DELETE FROM words WHERE rowid IN (SELECT row FROM turns WHERE ${where})`).run(...values);
+        this.sql.prepare(`DELETE FROM turns WHERE ${where}`).run(...values);
+      };
+      for (const id of gone) drop('session=?', id);
+      // A turn read again, or no longer there, goes; a kept one stays as it is, row and all.
+      for (const s of changed) {
+        const kept = new Set(s.read.filter(t => 'kept' in t).map(t => t.position));
+        for (const { position } of this.sql.prepare('SELECT position FROM turns WHERE session=?').all(s.id) as { position: string }[]) {
+          if (!kept.has(position)) drop('session=? AND position=?', s.id, position);
+        }
       }
-      const turn = this.sql.prepare('INSERT INTO turns(session,position,at,label,facts,input,files,unfinished) VALUES(?,?,?,?,?,?,?,?)');
+      const turn = this.sql.prepare('INSERT INTO turns(session,position,key,at,label,facts,input,files,unfinished) VALUES(?,?,?,?,?,?,?,?,?)');
       const words = this.sql.prepare(`INSERT INTO words(rowid,${columns.join(',')}) VALUES(?,?,?,?,?)`);
       for (const s of changed) for (const t of s.read) {
-        const { lastInsertRowid } = turn.run(s.id, t.position, t.at, t.label, t.facts, t.input, t.files.map(normal).join('\n'), Number(t.unfinished));
+        if ('kept' in t) continue;
+        const { lastInsertRowid } = turn.run(s.id, t.position, t.key ?? null, t.at, t.label, t.facts, t.input, t.files.map(normal).join('\n'), Number(t.unfinished));
         words.run(lastInsertRowid, t.input, t.reply, t.commands, t.files.join('\n'));
       }
       this.sql.exec('COMMIT');
@@ -151,11 +180,12 @@ export class SearchIndex {
   }
 }
 
-type Read = SearchSession & { read: SearchTurn[]; failed?: string };
+type Read = SearchSession & { read: (SearchTurn | KeptTurn)[]; failed?: string };
 
-/** One session that cannot be read never stops the others from being searched. */
-function read(session: SearchSession): Read {
-  try { return { ...session, read: session.turns() }; }
+/** One session that cannot be read never stops the others from being searched. Read whole, it
+ * leaves nothing kept, so it is read whole again once it can be. */
+function read(session: SearchSession, held: ReadonlyMap<string, string> = new Map()): Read {
+  try { return { ...session, read: session.turns(held) }; }
   catch (error) { return { ...session, read: [], failed: error instanceof Error ? error.message : String(error) }; }
 }
 
