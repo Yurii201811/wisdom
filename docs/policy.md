@@ -74,19 +74,18 @@ Every harness is an adapter; none is central.
   [HarnessAdapter](../src/harnesses/types.ts): `toolTarget`, `isDirectFileTool`,
   `toolView`, `nativeEntry`, `nativeSession`, `nativeCwd`, `nativePrompt`, `sessionFiles`.
   Unknown native entries must not throw; unknown tools are `full`.
-- **Its home is the fence.** The harness keeps all its files in
-  `.wisdom/harnesses/<name>/home/`, and `wisdom init` writes Wisdom's hooks into that
-  home's own settings, so every process using the home records, however it was started.
-  Wisdom never edits a user's global configuration; a harness outside the home is
-  exactly as it was. Wisdom watches; it does not control how the harness runs its
-  sessions (forks, branches, worktrees are the harness's own).
-- **Or the project's own settings, with the person's own login.** `wisdom connect` adds
+- **The project's own settings, with the person's own login.** `wisdom connect` adds
   Wisdom's hook to the harness's project-level settings, only where the harness documents
   loading them, and keeps them out of git (`.git/info/exclude`). It adds only its own
   entries, never edits a file git tracks, and `wisdom disconnect` takes out exactly what it
   added. Logins are never copied: a harness's refresh tokens can be single-use, so a copy
-  would log the person out of their own tool. A project's copy of the hook stands aside in
-  a tracked session, so no session is recorded twice.
+  would log the person out of their own tool. Wisdom never edits a user's global
+  configuration (its one file outside projects is its own list of them,
+  `~/.wisdom-projects.json`, for `wisdom uninstall`), and it watches without controlling how the harness runs its sessions
+  (forks, branches, worktrees are the harness's own). Sessions an earlier version recorded
+  in a home of Wisdom's own (`.wisdom/harnesses/<name>/home/`) stay readable, and
+  `handoff`/`clone` continue them there; a project's copy of the hook stands aside in such a
+  session, so no session is recorded twice.
 - **Never blocks, never loses.** A hook never stops the harness. An event the daemon
   cannot take is kept in the spool and recorded later, marked late; the hook starts the
   daemon, and warns unless that was all it needed.
@@ -136,8 +135,12 @@ Every harness is an adapter; none is central.
 
 ## 6. Known limits (v0)
 
-- The ledger reads one session at a time. There is no search; reverse search from code
-  to the turn that produced it is planned for multi-agent work.
+- Search across sessions matches words, not meaning. Written down before it was added: "where
+  did we do this?" took a glance per session. Measured on recorded sessions (2026-12-03, 14
+  questions worded differently from the turns they ask about): with 2 to 4 agent phrasings the right session was first in 10 and on the first page in 14, in about
+  20 ms and 4,500 characters; with the question as typed, 6 and 13. The person who wrote the
+  phrasings knew the answers, so this is an upper bound. Reverse search from code to the turn
+  that produced it is planned for multi-agent work.
 - What a harness does not report cannot be read (encrypted thinking, tool paths that
   bypass hooks, other processes' edits). Harnesses built with partners can close more of
   this gap.

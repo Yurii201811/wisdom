@@ -163,7 +163,7 @@ export function Dashboard() {
             : stats ? <Overview stats={stats} sessions={sessions} titles={titles} harness={view.harness} onOpen={capture => setView({ capture })}
                 onDeleted={() => setDeletions(n => n + 1)} />
             : <div className="empty">{projects && !projects.length
-              ? <>No sessions recorded here yet. Start one with <code>wisdom track pi|claude|codex</code>.
+              ? <>No sessions recorded here yet. Run <code>wisdom connect</code>, then start claude, codex or pi here.
                   {shared.length > 0 && <> {shared.length === 1 ? 'One session' : `${shared.length} sessions`} shared with you {shared.length === 1 ? 'is' : 'are'} under <button className="plain link" onClick={() => setDrawer(true)}>Sessions</button>.</>}</>
               : 'Loading…'}</div>}
         </main>

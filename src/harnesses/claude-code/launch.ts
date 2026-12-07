@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { home, hookCommand, mcpOn, placeSkill, readSettings, resolveCommand, saveOrRemoveSettings, saveSettings, settingsFile, withHooks, withoutHooks, type Command, type Launch, type Place } from '../launch.js';
+import { home, hookCommand, placeSkill, readSettings, resolveCommand, saveOrRemoveSettings, saveSettings, settingsFile, withHooks, withoutHooks, type Command, type Launch, type Place } from '../launch.js';
 
 export const hookEvents = ['SessionStart', 'SessionEnd', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse',
   'PostToolUseFailure', 'Stop', 'SubagentStart', 'SubagentStop', 'PreCompact'] as const;
@@ -46,14 +46,13 @@ export function disconnectClaudeCode(dataDir: string): void {
 /** Claude Code with its home in Wisdom's folder (its files, sessions and login stay there), or,
  * in a connected project, with the person's own home, where the project's settings record it.
  */
-export function launchClaudeCode(options: { command?: string; args: string[]; dataDir: string; cliPath: string; place?: Place }): Launch {
+export function launchClaudeCode(options: { command?: string; args: string[]; dataDir: string; place?: Place }): Launch {
   const name = options.command ?? 'claude';
   let program: Command;
   try { program = resolveCommand(name); execFileSync(program.command, [...program.args, '--version'], { encoding: 'utf8', windowsHide: true }); }
   catch { throw new Error(`Cannot run Claude Code (${name}). Install it or pass --claude-bin.`); }
-  const mcp = { mcpServers: { wisdom: { command: process.execPath, args: [options.cliPath, 'mcp', '--data', options.dataDir] } } };
-  const withMcp = mcpOn(options.dataDir);
+  // No MCP tool is added: the skill teaches the same reads, and a tool given to one run would be
+  // gone when the session is resumed (design policy 5.33).
   return { command: program.command, env: options.place === 'project' ? {} : { CLAUDE_CONFIG_DIR: installClaudeCode(options.dataDir) },
-    // `--mcp-config` takes several values: written apart, it would also take a prompt that follows.
-    args: [...program.args, ...(withMcp ? [`--mcp-config=${JSON.stringify(mcp)}`] : []), ...options.args] };
+    args: [...program.args, ...options.args] };
 }

@@ -46,7 +46,7 @@ export function SessionsView({ index, mode, selected, onSelect }: { index: Index
               <td><Avatar name={s.person} /></td>
               <td className="num">{s.turns || <span className="muted">—</span>}</td>
               <td><span className="row">{s.commits.map(sha => <button key={sha} className="pos" onClick={e => { e.stopPropagation(); go({ view: 'commit', sha }); }}>{short(sha)}</button>)}</span></td>
-              <td className={`small ${s.turns ? '' : 't-bad'}`}>{s.turns ? 'yes' : 'missing: named by a record'}</td>
+              <td className={`small ${s.turns ? '' : s.notFetched ? 'muted' : 't-bad'}`}>{s.turns ? 'yes' : s.notFetched ? 'not fetched yet: wisdom team fetch' : 'missing: named by a record'}</td>
             </tr>
           ))}
         </tbody>

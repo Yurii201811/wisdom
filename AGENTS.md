@@ -1,7 +1,7 @@
 # Repository Guidelines
 
 ## Project Structure & Module Organization
-Wisdom records Pi, Claude Code, and Codex sessions through a local daemon and SQLite ledger. Agents read a session through the ledger (glance and open) with the CLI, taught by a skill `wisdom init` copies into each harness home, or the optional MCP tool.
+Wisdom records Pi, Claude Code, and Codex sessions through a local daemon and SQLite ledger. Agents read a session through the ledger (glance and open) with the CLI, taught by a skill `wisdom connect` copies into each harness's settings, or the optional MCP tool a person adds to their agent themselves.
 
 - `src/`: TypeScript source. `harnesses/` contains adapters and launchers; `daemon.ts`, `captures.ts`, and `workspace.ts` handle recording; `database.ts` and `ledger.ts` own storage; `discovery.ts` serves the agent-facing ledger and `views.ts` the dashboard.
 - `integrations/`: Claude Code and Codex hooks; `skills/wisdom-ledger/`: agent-facing reading instructions.
@@ -21,7 +21,6 @@ Use Node.js 24 or newer. On restricted PowerShell installations, replace `npm` w
 - `npm run test:codex`: check installed Codex hook discovery without model calls.
 - `npm run wisdom -- daemon run`: run the daemon in the foreground.
 - `npm run wisdom -- init --cwd <project>`: make a project a Wisdom project (`.wisdom/`, hooks in each harness home, daemon).
-- `npm run wisdom -- track claude --cwd <project>`: start a harness with its home in `.wisdom/`; use `pi` or `codex` for the others.
 - `npm run wisdom -- doctor`: check a project's daemon, dashboard and hooks.
 - `npm run dashboard:install`, then `npm run dashboard:build`: build the dashboard into `dist-dashboard/`.
 - `npm pack`: build everything into the package a user installs.
@@ -36,4 +35,4 @@ Use `node:test` and `node:assert/strict`. Name regular tests `test/*.test.ts` an
 History is sparse: subjects include `project init`, `README.md`, and a `feat:` commit. Prefer concise, imperative subjects with a relevant prefix, such as `fix: keep continuation at the stated version`. PRs should describe behavior changes, link relevant issues, report validation, and update affected documentation.
 
 ## Security & Configuration
-Never commit `.wisdom/`: transcripts and payloads are unredacted. Tracked harnesses store their sessions in `.wisdom/harnesses/<harness>/home/`, never in the global harness folders. Launch stdio MCP with `wisdom mcp` or `node dist/src/cli.js mcp`, never `npm run`; npm banners interfere with its protocol.
+Never commit `.wisdom/`: transcripts and payloads are unredacted. Harnesses run with the person's own home and login; Wisdom copies this project's sessions into `.wisdom/` (old separate homes from before 0.7.0 live in `.wisdom/harnesses/<harness>/home/`). Launch stdio MCP with `wisdom mcp` or `node dist/src/cli.js mcp`, never `npm run`; npm banners interfere with its protocol.

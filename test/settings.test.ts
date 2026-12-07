@@ -10,7 +10,7 @@ import { readPolicy, writePolicy } from '../src/team/gitrefs.js';
 import { startDaemon } from '../src/service/daemon.js';
 import { observeSession, openSession } from './session.js';
 import { call } from '../src/service/client.js';
-import { mcpOn, placeSkill } from '../src/harnesses/launch.js';
+import { placeSkill } from '../src/harnesses/launch.js';
 import { ignoreDataFolder, ignoreSettingsFile } from '../src/setup/connect.js';
 
 const hasGit = spawnSync('git', ['--version'], { windowsHide: true }).status === 0;
@@ -28,7 +28,7 @@ test('no wisdom.yaml, or the written one with only comments, means every default
     const uncommented = settingsTemplate().replace(/^# ([a-z]+:|  )/gm, '$1');
     write(root, uncommented);
     assert.deepEqual(readSettings(root), { version: 1, harnesses: { claude: true, codex: true, pi: true }, paths: { claude: 'claude', codex: 'codex' },
-      skill: true, mcp: true, recording: { idleMinutes: 10, maxFileMB: 1, ignore: [], skipFolders: [] }, daemon: { port: 7434, dashboard: true },
+      skill: true, recording: { idleMinutes: 10, maxFileMB: 1, ignore: [], skipFolders: [] }, daemon: { port: 7434, dashboard: true },
       guides: { useModel: false, model: 'claude-haiku-5-5', timeoutSeconds: 150, turns: 30, extra: '' },      share: { secrets: 'ask' }, prices: {}, handoff: { longSessionTokens: 150000, extra: '' } });
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
@@ -83,7 +83,7 @@ test('git ignores wisdom.yaml through info/exclude, in its own block, without to
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('harnesses off, another installation, no skill and no ledger tool each come from wisdom.yaml', () => {
+test('harnesses off, another installation and no skill each come from wisdom.yaml; an old mcp line still reads', () => {
   const root = folder();
   const data = path.join(root, '.wisdom');
   const skill = (folder: string) => path.join(folder, 'skills', 'wisdom-ledger', 'SKILL.md');
@@ -92,7 +92,6 @@ test('harnesses off, another installation, no skill and no ledger tool each come
     const none = readSettings(root);
     assert.equal(harnessOn(none, 'codex'), true);
     assert.equal(harnessPath(root, none, 'claude-code'), undefined);
-    assert.equal(mcpOn(data), true);
     placeSkill(path.join(root, '.claude'), data);
     assert(fs.existsSync(skill(path.join(root, '.claude'))), 'the skill is placed by default');
 
@@ -102,7 +101,7 @@ test('harnesses off, another installation, no skill and no ledger tool each come
     assert.equal(harnessPath(root, chosen, 'claude-code'), 'claude-beta', 'a bare name is looked up on PATH');
     assert.equal(harnessPath(root, chosen, 'codex'), path.join(root, 'tools', 'codex.cmd'));
     assert.equal(harnessPath(root, chosen, 'pi'), path.join(root, 'pi', 'cli.js'));
-    assert.equal(mcpOn(data), false);
+    assert.equal(chosen.mcp, false, 'an mcp line from before 0.7.0 is read, not refused');
     fs.mkdirSync(path.join(root, '.claude', 'skills', 'mine'), { recursive: true });
     placeSkill(path.join(root, '.claude'), data);
     assert(!fs.existsSync(skill(path.join(root, '.claude'))), 'skill: false takes Wisdom\'s skill out');
@@ -112,7 +111,7 @@ test('harnesses off, another installation, no skill and no ledger tool each come
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('recording, guide, handoff, share and price settings are checked, and guide model enable|disable keeps the file\'s own lines', () => {
+test('recording, guide, handoff, share and price settings are checked, and guide model on|off keeps the file\'s own lines', () => {
   const root = folder();
   try {
     write(root, 'version: 1\nrecording:\n  ignore: [secrets/, \'data\\big.csv\']\n  skipFolders: [target]\n  idleMinutes: 30\n');
@@ -174,7 +173,7 @@ test('a session records under wisdom.yaml\'s recording settings, and its manifes
   }
 });
 
-test('wisdom-team.yaml: team init writes it with its options commented, each one valid when uncommented', { skip: !hasGit }, () => {
+test('wisdom-team.yaml: starting team mode writes it with its options commented, each one valid when uncommented', { skip: !hasGit }, () => {
   const root = folder();
   try {
     execFileSync('git', ['init', '-q'], { cwd: root, windowsHide: true });

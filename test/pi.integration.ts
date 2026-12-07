@@ -17,7 +17,7 @@ test('installed Pi records real write/edit/failing/nested tools and can be queri
   const workspace = path.join(root, 'workspace'); fs.mkdirSync(workspace);
   const dataDir = path.join(root, 'data');
   const daemon = await startDaemon(dataDir, 0);
-  // As wisdom init does: Pi's agent folder in the data folder, Wisdom's extension in its settings.
+  // As an earlier version's separate login did (handoff and clone still continue such sessions): Pi's agent folder in the data folder, Wisdom's extension in its settings.
   const home = installPi(dataDir);
   const child = spawn(pi.command, [...pi.args, '--mode', 'rpc', '--no-prompt-templates', '--no-context-files',
     '--no-mcp', '--provider', 'wisdom-test', '--model', 'scripted', '--thinking', 'off',

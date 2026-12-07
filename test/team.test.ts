@@ -11,7 +11,7 @@ import { call } from '../src/service/client.js';
 import { prCheck, prune } from '../src/team/team.js';
 import { commitFiles, oldPolicyNote, policyCommands, readFile, readPolicy, recordRef, refExists, setRef, trustCommands, trusted, writePolicy } from '../src/team/gitrefs.js';
 import { guideCommit, hooksDir, hooksInstalled, installHooks, jobs, LOCAL_HOOKS, parsePushed, removeHooks, runGitHook } from '../src/team/githooks.js';
-import { relink } from '../src/team/relink.js';
+import { relink, setSync } from '../src/team/relink.js';
 import { checkGuide, citeTurns, fillFromPlain, modelOn, setModel } from '../src/team/guides.js';
 import { claudeOutput, guidePrompt, guideSettings } from '../src/team/writer.js';
 import { GUIDE_OPENING, items, notRead, PLAIN_MARK, plainGuide, problemSummary, readIgnored, turnItems, writtenBy } from '../src/team/plain.js';
@@ -131,6 +131,14 @@ test('team mode: every commit gets its link line, a model writes the guide after
     // Bob reads the commit through Alice's session, and through a squash that only keeps the line.
     const bob = person(root, 'bob', origin, true);
     bobDaemon = await startDaemon(bob.data, 0);
+    // git pull with team sync on brings Alice's record, not her session: the remote's state, not a fault.
+    setSync(bob.dir, true);
+    bob.git('pull', '-q');
+    const recordOnly = (await call(bobDaemon.connection, '/ledger', { glance: true, commit: sha })).text;
+    assert.match(recordOnly, /^ {4}@@ -2,1 \+2,1 @@ {2}t1\/c1 \(not fetched\) in session alice-se$/m);
+    assert.match(recordOnly, / · 1 step in teammates' sessions not fetched here \(wisdom team fetch brings them\)$/m);
+    assert.doesNotMatch(recordOnly, /not available/);
+    setSync(bob.dir, false);
     assert.equal((await call(bobDaemon.connection, '/team', { action: 'fetch' })).imported.length, 1);
     assert.match((await call(bobDaemon.connection, '/ledger', { glance: true, commit: sha })).text, /^ {4}@@ -2,1 \+2,1 @@ {2}t1\/c1 in session alice-se$/m);
     const check = prCheck(bob.dir, `${base}..${sha}`);

@@ -50,13 +50,15 @@ export type ReasonCode =
   | 'guide-problems'     // a guide that failed its check
   | 'step-changed'       // a cited step's change is no longer in its session as recorded (trimmed, redacted, edited)
   // no record
-  | 'no-record';         // no line, no record, no link
+  | 'no-record'          // no line, no record, no link
+  // said, never a status: the remote's state, not a fault
+  | 'session-not-fetched'; // local: a teammate's session this clone has not fetched yet (wisdom team fetch brings it)
 
 export interface Reason {
   code: ReasonCode;
   /** The thing it is about, when there is one: a session key, a file path, the commit a link names. */
   session?: string; path?: string; commit?: string;
-  /** Fixed words for `record-missing`/`no-guide`/`no-record` causes, as `wisdom check` words them. */
+  /** Fixed words for `record-missing`/`no-guide`/`no-record` causes, as `wisdom team check` words them. */
   detail?: string;
 }
 
@@ -69,7 +71,7 @@ export interface Verdict { status: Status; reasons: Reason[] }
 export interface Manifest {
   contract: typeof CONTRACT_VERSION;
   wisdomVersion: string;
-  /** team: read from a remote (deployed). local: this machine only (wisdom commits). */
+  /** team: read from a remote (deployed). local: this machine only (wisdom view commits). */
   mode: 'team' | 'local';
   /** owner/name when known (GitHub), shown in the top bar. */
   repository?: string;
@@ -192,6 +194,8 @@ export interface SessionSummary {
   lastActiveAt: string;
   /** Its folder (sessionPath): `index.json` and `t<N>.json` are inside, when this build has its turns. */
   path: string;
+  /** Local: a teammate's session not fetched here yet; not a fault (`wisdom team fetch` brings it). */
+  notFetched?: true;
 }
 
 // ---------- change/<id>.json ----------
@@ -270,8 +274,10 @@ export interface StepRef {
 
 export interface CommitSession {
   key: string; id: string; harness: string; person: string;
-  /** Whether this snapshot has it. Missing: the commit needs attention. */
+  /** Whether this snapshot has it. Missing: the commit needs attention, unless it is `notFetched`. */
   present: boolean;
+  /** Local: a teammate's session not fetched here yet; not a fault (`wisdom team fetch` brings it). */
+  notFetched?: true;
   /** The turns inside the record's window, first and last. */
   turns?: [number, number];
 }

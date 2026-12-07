@@ -32,6 +32,7 @@ export function reasonWords(reason: Reason): string {
     case 'guide-problems': return `the guide did not pass its check${reason.detail ? `: ${reason.detail}` : ''}`;
     case 'step-changed': return `a cited step${reason.detail ? ` (${reason.detail})` : ''} is no longer in its session as recorded`;
     case 'no-record': return 'no record: made without Wisdom, or the line was removed';
+    case 'session-not-fetched': return `session ${short(reason.session?.split('/').pop() ?? '')} is a teammate's, not fetched here yet`;
   }
 }
 

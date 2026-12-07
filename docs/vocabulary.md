@@ -6,7 +6,7 @@ schema is `ledgerSchema` in [src/core/schema.ts](../src/core/schema.ts).
 
 ## Requests
 
-One tool (`ledger` over MCP, `POST /ledger` over HTTP, `glance`/`open` in the CLI), six parameters:
+One tool (`ledger` over MCP, `POST /ledger` over HTTP, `glance`/`open` in the CLI), nine parameters:
 
 | Parameter | Meaning |
 | --- | --- |
@@ -14,6 +14,9 @@ One tool (`ledger` over MCP, `POST /ledger` over HTTP, `glance`/`open` in the CL
 | `open` | A position, returned whole (see below). |
 | `capture` | A session ID, a unique prefix of 8 or more characters, or `latest` (the most recently started session with a turn; if none has one, the most recently started). Required with `open`. |
 | `commit` | With `glance` and no `capture` (`wisdom glance --commit <commit>`): a git commit in this project (a hash, branch or `HEAD`). Each changed piece of it, with the recorded steps that made it. See [Commits](#commits). |
+| `search` | With `glance` and no `capture` (`wisdom glance --search <words>`, repeatable): one to eight phrasings of one question. Turns across sessions that hold the words. See [Search](#search). |
+| `file` | With `glance` and no `capture`: only turns that changed this file, or a file in this folder. It matches whole parts of a path: `cli.ts` finds `src/cli.ts`, never `somecli.ts`; `src` finds every file under `src/`. Case and which way the slashes lean do not matter; a full path inside the project is taken from the project's top. Without `search`, all of them, newest first. |
+| `since` | With `search` or `file`: only turns from this day on (`YYYY-MM-DD`), from midnight in this machine's time zone. The answer names that moment in UTC: `since 2026-12-01 (from 2026-11-30 18:30Z, midnight here)`. |
 | `from` | Line to continue from, as a limited response's last line states. |
 | `at` | Read version to pin. Every response states its version. |
 
@@ -27,10 +30,10 @@ Exactly one of `glance` and `open` is sent. Errors say what to send instead.
 | `t3/c2` | The second tool call of turn 3, in recorded order. Opening it shows its full input and output and its patches, with no de-duplication. |
 | `a1` | The first subagent of the capture, numbered by its first recorded evidence. It opens with the same layers as a turn. |
 | `a1/c2` | The second tool call of subagent 1. |
-| (glance header) | `session <id>` is the harness's own session ID, which names the recording; `resume with: wisdom resume <full session ID>` continues it under recording. |
+| (glance header) | `session <id>` is the harness's own session ID, which names the recording; `resume with: <the agent's own resume command> (in <folder>)` continues it, recording, in a connected project; a session from an earlier version's separate login says `continue with: wisdom handoff <id>` instead. |
 | (glance header) | `shared copy from <project>, shared <time> · read-only, as recorded on the sender's machine`: a session imported from a share file. `redacted by sender ×N`: values the sender replaced with `[redacted by sender: <kind>]`. |
 | (glance header) | `cloned from <id> (<harness>) at version N · 12 turns`: this session began as a copy of that one, made by `wisdom clone`. Its first turns happened there and are read there; this session's turns start after them. Record type `session_link`, with a `history-cloned` gap. |
-| (glance header) | `continues <id> (<harness>)`: this session was started by `wisdom handoff` to carry on that session's work. `continued after <id> (<harness>) · at t5`: this session was resumed by a handoff, and from t5 it carries on after that session. Record type `session_link`. |
+| (glance header) | `continues <id> (<harness>)`: this session was started by `wisdom handoff` or `wisdom ask` to carry on that session's work. `continued after <id> (<harness>) · at t5`: this session was resumed by `handoff` or `ask`, and from t5 it carries on after that session. Record type `session_link`. |
 | `outside` | Calls and changes recorded outside any turn (before the first input, or idle edits by other processes). |
 | `p1` | A patch, numbered within the response that shows it. It is a label, not an address: open its turn or call. |
 
@@ -67,6 +70,24 @@ Tool rules per harness ([types.ts](../src/harnesses/types.ts) `toolView`):
 A `patch` call with no recorded change, or one that failed, is shown in full. Every other
 tool is shown in full. Unknown tools are always shown in full.
 
+## Search
+
+| Text | Meaning |
+| --- | --- |
+| `search · "…" · 3 turns with all the words, 12 with some, best first` | What was searched, and how many turns hold every word of a phrasing, or only some. |
+| `not searched: session <id>, which could not be read: …` | That session's turns are missing from the answer, and why. The others are searched. |
+| `searched in part: t3 in session <id>, …` | Part of that turn (a reply, its input or a command) could not be read, so it may be missing from the answer. The next search reads it again. |
+| `t10 in 7e1f2a3b  claude-code  <time> · …` | A turn, its session, and its call and change facts (subagents included). |
+| `not finished at this version` | The session's last turn, with no finish reported and a call still without its result. It goes last in a word search, because the turn that asks holds the words it asks with. |
+| `match  reply: …` | Where its words are: `input`, `reply`, `command` or `changed file`. `(some of the words)` when it does not hold them all. A word over 100 characters shows its start and `…`, and the line stops at 2,000 characters: the match says where the words are, the opened turn has them whole. |
+
+The inputs, all replies, shell commands and changed file names of a turn are searched; tool
+output, patches, thinking and commands that read Wisdom (even if they also do other work) are
+not. Each phrasing ranks turns that hold all its words first (BM25, English word endings
+ignored), then those with some; the phrasings' rankings are merged (reciprocal rank fusion). After three turns a session's others
+go last. No model is used, and the index is in the daemon's memory, never on disk. Shared
+copies are searched at their own versions.
+
 ## Status words
 
 | Word | Meaning |
@@ -102,10 +123,11 @@ same commit at the same version gives the same text. It is implemented in
 | `sessions` | Each session with a step in the commit, and its positions. Open them with `capture` and `open`. |
 | `record kept when the commit was made, <time>` | Read from the record Wisdom kept in `refs/wisdom/records/<commit>`. `worked out now from the recordings`: no record was kept, so it was worked out on request. |
 | `(changed since the commit)` | A kept step whose session no longer has that exact change (its hashes differ). |
-| `(session not available)` | A kept step whose session is not here: deleted, or a teammate's not fetched (`wisdom team fetch`). |
+| `(not fetched)` | A kept step in a teammate's session that is not here yet: `git pull` (with `wisdom team sync on`) brought the record, not the session. This is the remote's state, not a fault; `wisdom team fetch` brings it. The record's line says how many: `N steps in teammates' sessions not fetched here (wisdom team fetch brings them)`. |
+| `(session not available)` | A kept step whose session is not here: deleted (by the team, or here), or this machine's own and gone. |
 | `guide · written by claude-haiku-5-5 via Claude Code, <time> · derived, not evidence · …` | A model's account of the commit for reviewers, written after it (team mode). The line ends with what Wisdom's check found: that it covers every piece and its citations exist (not that it is right), or what did not pass. |
 | `… for alice (git name, unverified)` | The git name on the machine that wrote the guide (team mode). Git does not check it. |
-| `guide · written by Wisdom, no model` | Team mode, unless the person turned model guides on (`wisdom guide model enable`): Wisdom wrote the guide from the record, naming each turn that made part of the commit and quoting its request. It says nothing about why beyond those requests. Before 0.6.2 the label ended `(wisdom guide off)`. |
+| `guide · written by Wisdom, no model` | Team mode, unless the person turned model guides on (`wisdom guide model on`): Wisdom wrote the guide from the record, naming each turn that made part of the commit and quoting its request. It says nothing about why beyond those requests. Before 0.6.2 the label ended `(wisdom guide off)`. |
 | `record kept later, <time>, because the job after the commit did not finish; …` | A commit's record kept by recovery (the next push, `wisdom guide <commit>`, or the daemon starting the job again) more than two minutes after the commit. It reads the recordings up to the commit's time, like one kept at commit time. |
 | `guide · plain, built from the record now, no model · derived, not evidence · not stored; …` | Local mode, a kept record with agent work and no stored guide: the same plain guide, built from the record each time it is read and never stored. The line ends with `wisdom guide <commit>`, which has a model write one. |
 | `Asked in t2: "<request>" [… N more characters: open t2 to read it all]` | In a plain guide: a request longer than 300 characters, cut, with how to read the rest. |

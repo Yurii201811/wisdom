@@ -12,12 +12,18 @@ import { adapter } from '../src/harnesses/index.js';
 import { moveFolder } from '../src/harnesses/types.js';
 import { draftShare, writeShare } from '../src/share/share.js';
 import { cloneNote, harnessHome, marker } from '../src/core/paths.js';
+import { connect } from '../src/setup/connect.js';
+
+// A clone runs connected, so its copy goes to the person's own Claude Code home: a temporary one here.
+process.env.CLAUDE_CONFIG_DIR = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'wisdom-clone-user-home-')));
 
 function project(name: string) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `wisdom-clone-${name}-`)));
   const data = path.join(root, '.wisdom');
   fs.mkdirSync(data);
   fs.writeFileSync(path.join(data, marker), JSON.stringify({ project: root }));
+  // Connected an hour ago: the tests backdate session files to make them quiet.
+  connect(data, ['claude-code'], new Date(Date.now() - 60 * 60_000));
   return { root, data };
 }
 
@@ -26,7 +32,7 @@ const user = (sessionId: string, cwd: string, uuid: string, text: string, timest
 const reply = (sessionId: string, cwd: string, uuid: string, timestamp: string) =>
   JSON.stringify({ type: 'assistant', sessionId, cwd, uuid, timestamp, message: { id: uuid, role: 'assistant', content: [{ type: 'text', text: 'done' }], usage: { input_tokens: 10, output_tokens: 5 } } });
 
-/** A project whose Claude Code home holds one finished two-turn session, found and recorded from its file. */
+/** A connected project whose Claude Code home in .wisdom (an earlier version's separate login) holds one finished two-turn session, found and recorded from its file. */
 async function recorded(name: string, sessionId = 'source-session') {
   const { root, data } = project(name);
   const file = adapter('claude-code').sessionFile(harnessHome(data, 'claude-code'), sessionId, root, new Date());
@@ -128,12 +134,25 @@ test('a teammate\'s shared session clones into this project\'s folder', async ()
     await call(daemon.connection, '/import', { file });
     const plan = await planClone(daemon.connection, receiver.data, 'their-session', receiver.root);
     assert.equal(plan.source.sharedFrom, path.basename(sender.root));
-    assert(plan.file.startsWith(harnessHome(receiver.data, 'claude-code')));
+    assert(plan.file.startsWith(process.env.CLAUDE_CONFIG_DIR!), 'the copy is in the person\'s own home');
     assert(lines(plan.file).every(line => line.cwd === receiver.root), 'every line names the receiver\'s folder');
     assert(!fs.readFileSync(plan.file, 'utf8').includes(sender.root.replaceAll('\\', '\\\\')), 'no line names the sender\'s folder');
   } finally {
     await daemon.close(); await sender.daemon.close();
     fs.rmSync(receiver.root, { recursive: true, force: true }); fs.rmSync(sender.root, { recursive: true, force: true });
+  }
+});
+
+test('a clone needs the project connected for its agent, and writes nothing otherwise', async () => {
+  const { root, data, daemon } = await recorded('unconnected');
+  try {
+    const { disconnect } = await import('../src/setup/connect.js');
+    disconnect(data);
+    await assert.rejects(planClone(daemon.connection, data, 'source-session', root), /not connected for claude-code, so a clone would not be recorded\. Run: wisdom connect/);
+    assert(!fs.existsSync(path.join(data, 'clones')), 'no clone note was written');
+  } finally {
+    await daemon.close();
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 

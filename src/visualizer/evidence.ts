@@ -3,7 +3,7 @@
  *
  * `storeEvidence` wraps any session stores: the step check is discovery.ts's `checkStep` (a
  * step's file hashes and patch against its session), the guide check is guides.ts's
- * `checkGuide`, both the same code `glance --commit` and `wisdom check` use. Turns are
+ * `checkGuide`, both the same code `glance --commit` and `wisdom team check` use. Turns are
  * assembled by conversation.ts, as the Usage dashboard shows them, never cut (docs/policy.md).
  *
  * `remoteSessions` is the team source: the session refs a fetch brought into a clone (a CI
@@ -66,12 +66,15 @@ export function storeEvidence(stores: (id: string) => SessionStore | undefined, 
 }
 
 /** The sessions a fetch brought into this clone, as read-only stores in `dir` (a cache folder
- * reused between builds: the same share file is imported once). Deleted sessions are skipped. */
+ * reused between builds: the same share file is imported once, and a version no longer fetched is
+ * removed). Deleted sessions are skipped. Its own cache, never the daemon's `.wisdom/shared/`:
+ * opening that library finishes the daemon's removals. `close` when done. */
 export function remoteSessions(project: string, dir: string): { stores: (id: string) => SessionStore | undefined; ids: () => string[];
-  keys: Map<string, string>; version: (id: string) => string | undefined } {
+  keys: Map<string, string>; version: (id: string) => string | undefined; close: () => void } {
   const library = new SharedLibrary(dir);
   const deleted = new Set(readDeleted(project).map(d => d.key));
   const byId = new Map<string, SessionStore>(), keys = new Map<string, string>(), versions = new Map<string, string>();
+  const used = new Set<string>();
   for (const [ref, sha] of listRefs(project, FETCHED)) {
     const key = ref.slice(FETCHED.length);
     if (deleted.has(key)) continue;
@@ -82,10 +85,12 @@ export function remoteSessions(project: string, dir: string): { stores: (id: str
       const file = path.join(temp, `${refSafe(key)}.wisdom-share`);
       fs.writeFileSync(file, bytes);
       const { store } = library.import(file);
+      used.add(store.shared.shareId);
       for (const id of store.ids) { byId.set(id, store); keys.set(id, key); versions.set(id, sha); }
     } catch (error) {
       console.error(`Could not read the session ${key}: ${error instanceof Error ? error.message : error}`);
     } finally { fs.rmSync(temp, { recursive: true, force: true }); }
   }
-  return { stores: id => byId.get(id), ids: () => [...byId.keys()], keys, version: id => versions.get(id) };
+  for (const store of library.all) if (!used.has(store.shared.shareId)) library.remove(store.shared.shareId);
+  return { stores: id => byId.get(id), ids: () => [...byId.keys()], keys, version: id => versions.get(id), close: () => library.close() };
 }

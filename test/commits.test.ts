@@ -15,7 +15,7 @@ import type { LedgerRecord } from '../src/core/schema.js';
 const hasGit = spawnSync('git', ['--version'], { windowsHide: true }).status === 0;
 const obs = (type: string, extra: Record<string, unknown> = {}) => ({ observationId: randomUUID(), type, ...extra });
 
-/** A git project whose `.wisdom/` is the data folder, as `wisdom init` makes it. */
+/** A git project whose `.wisdom/` is the data folder, as `wisdom connect` makes it. */
 function repo(autocrlf = 'false') {
   const project = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'wisdom-commits-')));
   const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args],

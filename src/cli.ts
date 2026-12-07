@@ -5,7 +5,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createInterface } from 'node:readline/promises';
-import { call, connectionAt, ensureDaemon, startDetached } from './service/client.js';
+import { SEARCH_WAIT, call, connectionAt, ensureDaemon, startDetached } from './service/client.js';
 import { startDaemon, type Connection } from './service/daemon.js';
 import { diagnose, formatChecks, wisdomVersion } from './setup/doctor.js';
 import { handoffPrompt, harnessByCommand, planHandoff } from './sessions/handoff.js';
@@ -19,111 +19,134 @@ import { planClone } from './sessions/clone.js';
 import { chooseRedactions, defaultSharePath, draftShare, findSecrets, formatFindings, homePlaces, writeShare } from './share/share.js';
 import { redactSecrets } from './share/secrets.js';
 import { prCheck } from './team/team.js';
-import { relink, setSync, syncOn, workflowFile, writeWorkflow } from './team/relink.js';
-import { oldPolicyNote, POLICY_FILE, policyCommands, readPolicy, trustCommands, trusted, writePolicy } from './team/gitrefs.js';
+import { relink, setSync, syncOn } from './team/relink.js';
+import { oldPolicyNote, POLICY_FILE, policyCommands, readPolicy, trustCommands, trusted } from './team/gitrefs.js';
 import { guideCommit, installHooks, LOCAL_HOOKS, pushNotes, removeHooks, runGitHook } from './team/githooks.js';
-import { remindHooks } from './team/reminder.js';
+import { repairHooks } from './team/hookrepair.js';
+import { agentsToRecord, atTerminal, chooseTeam, markDisconnected, offerSync, terminalAsker, unattended, type SetupIO } from './setup/setup.js';
 import { modelOn, setModel } from './team/guides.js';
 import { problemSummary, writtenBy } from './team/plain.js';
 import { serveMcp } from './service/mcp.js';
+import { paintFor, paintHelp } from './core/style.js';
+import { welcome } from './setup/welcome.js';
 import { findDataDir, marker, movedFrom } from './core/paths.js';
+import { rememberProject } from './core/projects.js';
+import { deleteRecordings, disconnectProject, stopService, uninstall } from './setup/uninstall.js';
 import { writeJson } from './storage/ledger.js';
-import { installPi, launchPi, piCommand } from './harnesses/pi/launch.js';
-import { installClaudeCode, launchClaudeCode } from './harnesses/claude-code/launch.js';
-import { installCodex, launchCodex } from './harnesses/codex/launch.js';
-import { adapter, resumeCommands, sessionPlace } from './harnesses/index.js';
+import { launchPi, piCommand } from './harnesses/pi/launch.js';
+import { launchClaudeCode } from './harnesses/claude-code/launch.js';
+import { launchCodex } from './harnesses/codex/launch.js';
+import { resumeCommands, sessionPlace } from './harnesses/index.js';
 import { hookState, resolveCommand, settingsFile, staleHooks, type Command, type Launch, type Place } from './harnesses/launch.js';
 
 const help = `Wisdom records your coding agents' sessions, so you and your agents can read them.
 
 Set up
-  wisdom connect                  Record claude, codex and pi started here, with your own login
-  wisdom disconnect               Stop that, taking out what connect added; recordings are kept
-  wisdom init                     Record agents started with wisdom track, each with its own login here
+  wisdom connect                  Set Wisdom up here: every installed agent (claude, codex, pi)
+                                  started here records, with your own login, resumed sessions
+                                  too (claude --resume, codex resume, pi --resume). In a repo with
+                                  a remote it asks whether this repo shares sessions with a team;
+                                  run it again to change your answers
+                                  --claude-bin, --codex-bin FILE, --pi-entry FILE: another install
+  wisdom disconnect               Stop recording here, taking out what connect added (in a team
+                                  repo, Wisdom's git hooks too); recordings are kept
+                                  --delete: then delete this project's recordings, after a yes
+  wisdom uninstall                Undo Wisdom in every project on this machine: stop, disconnect,
+                                  and, after a yes, delete recordings. Run it before removing
+                                  Wisdom itself; it prints that last step
   wisdom doctor                   Check that everything is working
-  wisdom.yaml                     Your settings for the project: init and connect write it, with
-                                  every default; change a line to change one
+  wisdom.yaml                     Your settings for the project: connect writes it, with every
+                                  default; change a line to change one
 
-Run an agent
-  wisdom track claude|codex|pi    Start an agent in this project, recording
-  wisdom resume <session-id>      Continue a recorded session (takes the full ID)
-  wisdom handoff <claude|codex|pi|session-id> [--from <session-id>] ["what it should know"]
-                                  Continue work in a new or existing session, which reads the
-                                  other session first
-  wisdom handoff ... --emit       The same in the background, while you keep working: it reads
-                                  the session, changes nothing, and its reply is printed when it
-                                  is done (Ctrl+C stops waiting, not the handoff). Continue there
-                                  later with wisdom resume
+Hand work on
+  wisdom handoff <claude|codex|pi|session-id> ["what it should know"]
+                                  Continue the work in a new or existing session, opened in this
+                                  terminal; it reads the other session first
+                                  --source <session-id>: the session it reads (default: the one
+                                  running this command, or the newest other one)
+  wisdom ask <claude|codex|session-id> "what to answer"
+                                  Ask a session in the background, while you keep working: it
+                                  reads the other session (--source as for handoff), changes
+                                  nothing, and its reply is printed when it is done (Ctrl+C stops
+                                  waiting, not the session), with the command that continues it
+  wisdom clone <session>          Carry a session on as a new one, in the same agent, holding a
+                                  copy of its whole history
+                                  Into codex, --trust-all-hooks (handoff, ask, clone) skips the
+                                  hook review for every hook in that run
 
 Read a session
-  wisdom usage                    Print the address of Usage, the live view of your sessions
-                                  (wisdom dashboard does the same)
-  wisdom commits                  Print the address of Commits on this machine: main and your
-                                  branches, each commit's record and the sessions behind it, live
   wisdom glance                   List recorded sessions, newest first
   wisdom glance <session>         Show one session's shape and every turn
   wisdom glance --commit <commit> Show which recorded steps made each piece of a git commit
+  wisdom glance --search <words>  Find turns across sessions; repeat --search with other words for
+                                  the same thing. --file PATH: turns that changed that file, or
+                                  a file in that folder. --since YYYY-MM-DD: turns from that
+                                  day on, from local midnight
   wisdom open <position> --capture <session>
                                   Read one turn, tool call or subagent, whole
+                                  --from N, --at VERSION (glance and open): read from line N, at
+                                  a fixed version; a limited reply names both
+  wisdom view                     Print the address of every page there is
+  wisdom view usage               Usage: the live view of your sessions on this machine
+  wisdom view commits [--local]   Commits on this machine: main and your branches, each commit's
+                                  record and the sessions behind it, live
+  wisdom view commits --team      The team's Commits, as wisdom commits deploy set it up
 
-Team mode (a repository with wisdom-team.yaml)
-  wisdom team init                Start team mode: write wisdom-team.yaml for an admin to commit
-  wisdom team hooks on|off        Wisdom's git hooks: a link line on each commit, its record and
-                                  guide written after it, and both sent with your push (init and
-                                  connect turn them on in a team-mode repository)
+Share a session
+  wisdom share <session>...       A file for a teammate who has Wisdom, after a check for secrets
+  wisdom import <file>            Read a teammate's shared file here, read-only
+  wisdom export <session>         Markdown for anyone, no Wisdom needed, after a check for secrets
+                                  --out FILE: where to save (default: .wisdom/shared-out/;
+                                  export: - prints it). --redact, --keep-secrets: replace what
+                                  the check finds, or keep it, without asking
+
+Team mode (a repository with wisdom-team.yaml; wisdom connect starts it)
+                                  Wisdom's git hooks put a link line on each commit, write its
+                                  record and guide after it, and send both with your push. Any
+                                  wisdom command puts them back if they go missing
   wisdom team trust               Read the commands wisdom-team.yaml runs on this machine (check,
                                   guides.command) and let them run; asked again if one changes
+  wisdom team sync on|off         Whether git pull also brings the team's commit links and records
+  wisdom team push                Send now what your next git push would send: your sessions and
+                                  commit records
+  wisdom team fetch               Bring teammates' sessions
+  wisdom team delete <session>    Remove a pushed session for everyone
+  wisdom team prune               Remove pushed sessions older than the policy keeps them
+                                  --remote NAME (team): another git remote than the policy's
   wisdom guide <commit>           Write that commit's guide now, before its push: plain, from the
                                   record, or by a model (--model). --ignore "<session>: <reason>"
                                   leaves a whole session out, and the guide says so (repeatable)
-  wisdom guide model enable|disable
-                                  Whether a model (Haiku 5.5, or guides.model: wisdom-team.yaml's
+  wisdom guide model on|off       Whether a model (Haiku 5.5, or guides.model: wisdom-team.yaml's
                                   in team mode, wisdom.yaml's in local mode) writes the guide after
-                                  each commit, instead of the plain one. Disabled by default, so a
-                                  push never waits for a model. Local mode: enabling installs one
+                                  each commit, instead of the plain one. Off by default, so a
+                                  push never waits for a model. Local mode: on installs one
                                   post-commit hook, changes no commit message and pushes nothing
-  wisdom check --range A..B       In CI: each agent commit has a guide, its sessions are pushed
+
+In CI (no data folder needed)
+  wisdom team check --range A..B  Each agent commit has a guide, and its sessions are pushed
   wisdom team relink --range A..B Link commits GitHub or a rewrite gave a new sha to the records of
                                   the commits they came from (the CI job after a merge runs it);
                                   --commit-map FILE: after git filter-repo
-  wisdom team sync on|off         Whether git pull also brings the team's commit links and records
-  wisdom team push|fetch          Send your sessions and commit records now, or read teammates'
-  wisdom team delete <session>    Remove a pushed session for everyone
-  wisdom team prune               Remove pushed sessions older than the policy keeps them
-  wisdom commits deploy           Set up Commits for the whole team: Vercel, a GitHub sign-in app,
-                                  the CI file (--public: no sign-in, on purpose)
-  wisdom commits build            In CI: the team's Commits from the remote, ready to deploy
-  wisdom commits prune            In CI: remove its older Vercel deployments
-
-Share a session
-  wisdom share <session>...       Write a file to send a teammate, after a check for secrets
-  wisdom import <file>            Read a teammate's shared file here, read-only
-  wisdom export <session>         Write a session as Markdown anyone can read, after a check for secrets
-  wisdom clone <session>          Carry a session on as a new one, in the same agent
+  wisdom commits deploy           Set up the team's Commits, once, at a terminal: Vercel, a GitHub
+                                  sign-in app, the CI file (--public: no sign-in, on purpose)
+  wisdom commits build            The team's Commits from the remote, ready to deploy
+  wisdom commits prune            Remove its older Vercel deployments
 
 Background service
   wisdom daemon start|stop|status
   wisdom daemon run               Run it in the foreground
+                                  --port N: choose a port; --no-dashboard: without Usage and
+                                  Commits
 
 Other
-  wisdom mcp                      Serve the optional read-only MCP tool
+  wisdom mcp                      Serve the read-only MCP tool, for you to add to an agent
   wisdom --version
 
 <session>   a session ID, its first 8 or more characters, or latest
 <position>  t3 (a turn), t3/c2 (a tool call), a1 (a subagent), a1/c2, or outside
 
-Options
+Every command
   --cwd DIR, --data DIR           Use the project at DIR, or the data folder DIR
-  --from N, --at VERSION          glance, open: read from a line, at a fixed version
-  --remote NAME, --range A..B     team, check: another remote than the policy's; the PR's commits
-  --from <session-id>             handoff: the session to read (default: the one running it, or the newest other one)
-  --port N, --no-dashboard        daemon: choose a port, or start it without Usage and Commits
-  --claude-bin, --codex-bin FILE  track: use another installation (Pi: --pi-entry FILE)
-  --setup-hooks                   track codex: review Wisdom's hooks, first time only
-  --trust-all-hooks               track codex: skip the review, for every hook in that run
-  -- ARGUMENTS                    track: pass the rest to the agent; handoff: add to its prompt
-  --out FILE                      share, export: where to save (default: .wisdom/shared-out/); export: - prints it
-  --redact, --keep-secrets        share, export: replace what the check finds, or keep it, without asking
 
 Docs: https://github.com/wisdomlayer/wisdom
 `;
@@ -135,40 +158,69 @@ async function main(): Promise<void> {
   const { positionals, values } = parseArgs({ args: separator < 0 ? args : args.slice(0, separator), allowPositionals: true,
     options: {
       data: { type: 'string' }, port: { type: 'string' }, cwd: { type: 'string' }, 'pi-entry': { type: 'string' },
-      help: { type: 'boolean' }, version: { type: 'boolean' }, capture: { type: 'string' }, commit: { type: 'string' }, remote: { type: 'string' }, range: { type: 'string' }, from: { type: 'string' }, at: { type: 'string' },
-      'claude-bin': { type: 'string' }, 'no-dashboard': { type: 'boolean' }, 'commit-map': { type: 'string' }, out: { type: 'string' }, redact: { type: 'boolean' }, 'keep-secrets': { type: 'boolean' }, json: { type: 'boolean' }, 'codex-bin': { type: 'string' }, 'setup-hooks': { type: 'boolean' }, 'trust-all-hooks': { type: 'boolean' }, emit: { type: 'boolean' },
-      public: { type: 'boolean' }, main: { type: 'string' }, model: { type: 'boolean' }, ignore: { type: 'string', multiple: true },
+      help: { type: 'boolean' }, version: { type: 'boolean' }, capture: { type: 'string' }, commit: { type: 'string' }, search: { type: 'string', multiple: true }, file: { type: 'string' }, since: { type: 'string' }, remote: { type: 'string' }, range: { type: 'string' }, from: { type: 'string' }, at: { type: 'string' },
+      'claude-bin': { type: 'string' }, 'no-dashboard': { type: 'boolean' }, 'commit-map': { type: 'string' }, out: { type: 'string' }, redact: { type: 'boolean' }, 'keep-secrets': { type: 'boolean' }, json: { type: 'boolean' }, 'codex-bin': { type: 'string' }, 'trust-all-hooks': { type: 'boolean' }, source: { type: 'string' },
+      public: { type: 'boolean' }, main: { type: 'string' }, model: { type: 'boolean' }, ignore: { type: 'string', multiple: true }, local: { type: 'boolean' }, team: { type: 'boolean' }, delete: { type: 'boolean' },
+      // Read only to say they are gone.
+      'separate-login': { type: 'boolean' }, emit: { type: 'boolean' },
     } });
   const [command, first] = positionals;
   if (values.version) { console.log(wisdomVersion()); return; }
-  if (!command || values.help) { console.log(help); return; }
+  if (values.help) { console.log(paintHelp(help, paintFor())); return; }
+  // A person at a terminal typing wisdom alone: where this project stands, and what to run next.
+  if (!command) {
+    const start = path.resolve(values.cwd ?? process.cwd()), explicit = values.data ?? process.env.WISDOM_DATA_DIR;
+    console.log(await welcome(start, explicit ? path.resolve(explicit) : findDataDir(start), paintFor()));
+    return;
+  }
   // Run by Wisdom's own git hooks; never fails, so a hook never fails git.
   if (command === 'githook') { if (first && values.data) runGitHook(first, positionals.slice(2), path.resolve(values.data)); return; }
-  // Started by `wisdom handoff --emit`, in a process of its own: runs one background harness.
+  // Started by `wisdom ask`, in a process of its own: runs one background harness.
   if (command === 'handoff-run') { if (first) await runBackgroundHarness(first); return; }
   const options: Record<string, string[]> = {
-    init: ['cwd', 'port', 'pi-entry', 'claude-bin', 'codex-bin'], connect: ['cwd', 'port', 'pi-entry', 'claude-bin', 'codex-bin'], disconnect: ['cwd'],
-    daemon: ['cwd', 'port', 'no-dashboard'], usage: ['cwd'], dashboard: ['cwd'], commits: ['cwd', 'port', 'public', 'main', 'out', 'remote'], doctor: ['cwd', 'json'], track: ['port', 'cwd', 'pi-entry', 'claude-bin', 'codex-bin', 'setup-hooks', 'trust-all-hooks'], mcp: ['cwd', 'port'],
-    resume: ['cwd', 'port', 'pi-entry', 'claude-bin', 'codex-bin', 'trust-all-hooks'],
-    handoff: ['cwd', 'port', 'from', 'emit', 'pi-entry', 'claude-bin', 'codex-bin', 'trust-all-hooks'],
+    connect: ['cwd', 'port', 'pi-entry', 'claude-bin', 'codex-bin'], disconnect: ['cwd', 'delete'], uninstall: ['cwd'],
+    daemon: ['cwd', 'port', 'no-dashboard'], view: ['cwd', 'port', 'local', 'team'], commits: ['cwd', 'public', 'main', 'out', 'remote'], doctor: ['cwd', 'json'], mcp: ['cwd', 'port'],
+    handoff: ['cwd', 'port', 'source', 'pi-entry', 'claude-bin', 'codex-bin', 'trust-all-hooks'],
+    ask: ['cwd', 'port', 'source', 'claude-bin', 'codex-bin', 'trust-all-hooks'],
     share: ['cwd', 'port', 'out', 'redact', 'keep-secrets'], import: ['cwd', 'port'], export: ['cwd', 'port', 'out', 'redact', 'keep-secrets'],
     clone: ['cwd', 'port', 'pi-entry', 'claude-bin', 'codex-bin', 'trust-all-hooks'],
-    glance: ['cwd', 'commit', 'from', 'at'], open: ['cwd', 'capture', 'from', 'at'],
+    glance: ['cwd', 'commit', 'search', 'file', 'since', 'from', 'at'], open: ['cwd', 'capture', 'from', 'at'],
+    // check: `wisdom team check`'s earlier name, still run by the CI workflow of teams whose
+    // file pins an earlier Wisdom (the reusable workflow calls one name for every version). Not in help.
     guide: ['cwd', 'model', 'ignore'], check: ['cwd', 'range', 'remote'], team: ['cwd', 'remote', 'range', 'commit-map'],
   };
+  // Renamed in 0.7.0 (policy 5.34): each says the new name, with no alias.
+  if (command === 'usage' || command === 'dashboard') throw new Error(`wisdom ${command} is now: wisdom view usage (wisdom view prints every page's address).`);
+  if (command === 'commits' && !first) throw new Error('wisdom commits is now: wisdom view commits (this machine), or wisdom view commits --team (the deployed one). wisdom commits deploy|build|prune stay.');
+  if (command === 'handoff' && values.emit) throw new Error('wisdom handoff --emit is now: wisdom ask <claude|codex|session-id> "what to answer" (in the background, reading only). wisdom handoff opens the session in this terminal.');
+  if (values.emit) throw new Error('--emit is gone: wisdom ask runs a session in the background.');
+  if ((command === 'handoff' || command === 'ask') && values.from) throw new Error(`--from is now --source for ${command}: wisdom ${command} <target> --source <session-id>`);
+  if (command === 'team' && first === 'init') throw new Error('wisdom team init is gone: wisdom connect asks whether this repo shares sessions with a team. Run it again to change the answer.');
   const allowed = options[command];
+  if (command === 'init') throw new Error('wisdom init is now part of wisdom connect: it records every installed agent, and asks whether this repo shares sessions with a team.');
+  // Gone in 0.7.0 (policy 5.32): connect records the agents as people start them.
+  if (command === 'track') throw new Error('wisdom track is gone: after wisdom connect, start claude, codex or pi here as you always do, and Wisdom records it.');
+  if (command === 'resume') throw new Error('wisdom resume is gone: continue a session with the agent\'s own resume (claude --resume <id>, codex resume <id>, pi --resume); connected, Wisdom records it. '
+    + 'A session from Wisdom\'s separate login of an earlier version: wisdom handoff <session-id> continues it.');
+  if (values['separate-login']) throw new Error('--separate-login is gone: wisdom connect records each agent with your own login, so plain claude, codex and pi (and their resume) record.');
   if (!allowed) throw new Error(['start', 'stop', 'status'].includes(command) ? `Unknown command: ${command}. Did you mean: wisdom daemon ${command}?` : `Unknown command: ${command}. Run: wisdom --help`);
   for (const key of Object.keys(values)) if (key !== 'data' && !allowed.includes(key)) throw new Error(`--${key} is not valid for ${command}`);
-  if (separator >= 0 && !['track', 'handoff'].includes(command)) throw new Error('Arguments after -- are only supported by track and handoff');
+  if (separator >= 0 && command !== 'handoff' && command !== 'ask') throw new Error('Arguments after -- are only supported by handoff and ask');
   // A handoff's words may follow its target without `--`: PowerShell drops a `--` it is given.
-  if (!['share', 'handoff'].includes(command) && positionals.length >(['guide', 'team'].includes(command) ? 3 : ['daemon', 'track', 'resume', 'handoff', 'import', 'export', 'clone', 'glance', 'open', 'commits'].includes(command) ? 2 : 1)) throw new Error('Unexpected positional arguments');
+  if (!['share', 'handoff', 'ask'].includes(command) && positionals.length >(['guide', 'team'].includes(command) ? 3 : ['daemon', 'import', 'export', 'clone', 'glance', 'open', 'commits', 'view'].includes(command) ? 2 : 1)) throw new Error('Unexpected positional arguments');
 
   const port = values.port === undefined ? undefined : Number(values.port);
   if (port !== undefined && (!Number.isInteger(port) || port < 0 || port > 65535)) throw new Error('--port needs a number from 0 to 65535.');
-  if (command === 'init') { await init(path.resolve(values.cwd ?? process.cwd()), values, port); return; }
   if (command === 'connect') { await connectProject(path.resolve(values.cwd ?? process.cwd()), values, port); return; }
-  // These two work in any git checkout, with no data folder: an admin's first step, and CI.
-  if (command === 'check' && values.range) {
+  // Every project on this machine's list, and the one it runs in: needs no data folder here.
+  if (command === 'uninstall') {
+    const here = findDataDir(path.resolve(values.cwd ?? process.cwd()));
+    process.exitCode = await uninstall(setupIO(), here ? path.dirname(here) : undefined);
+    return;
+  }
+  // These work in any git checkout, with no data folder: CI, and the team's deployed page.
+  if ((command === 'check' || command === 'team' && first === 'check') && values.range) {
+    if (command === 'team' && positionals.length > 2) throw new Error('Use: wisdom team check --range <base>..<head>');
     const cwd = path.resolve(values.cwd ?? process.cwd());
     const result = prCheck(cwd, values.range, values.remote);
     console.log(result.text);
@@ -177,18 +229,10 @@ async function main(): Promise<void> {
     for (const line of await reportCheck(cwd, values.remote ?? readPolicy(cwd)?.remote ?? 'origin', result)) console.log(line);
     if (!result.ok) process.exitCode = 1; return;
   }
-  if (command === 'team' && first === 'init') {
+  if (command === 'view' && first === 'commits' && values.team) {
+    if (values.local) throw new Error('Use one: wisdom view commits --local (this machine) or --team (the deployed one).');
     const cwd = path.resolve(values.cwd ?? process.cwd());
-    const { file, policy, created } = writePolicy(cwd);
-    console.log(created ? `Wrote ${file} (repo ID ${policy.repoId}). Commit it to turn team mode on for everyone; remove it to go back to local mode.` : `${POLICY_FILE} is already there: ${file}`);
-    // The team's dashboard writes the one CI file that relinks too, so it is offered first.
-    const dashboard = await askYes('Set up the team\'s Commits dashboard now? It runs on Vercel (a company needs Vercel Pro) with a GitHub sign-in, and writes the CI file. Later: wisdom commits deploy');
-    if (dashboard) {
-      const { deployCommits, terminalIO } = await import('./visualizer/deploy.js');
-      await deployCommits(cwd, terminalIO());
-      return;
-    }
-    await offerWorkflow(cwd);
+    console.log(teamAddress(cwd) ?? (() => { throw new Error(teamAddressMissing(cwd)); })());
     return;
   }
   // The team's Commits dashboard, in CI: no data folder either.
@@ -222,7 +266,7 @@ async function main(): Promise<void> {
       for (const line of result.lines) console.log(line);
       return;
     }
-    if (values.range || values['commit-map']) throw new Error('--range and --commit-map apply only to team relink');
+    if (values.range || values['commit-map']) throw new Error('--range applies only to team check and team relink, --commit-map only to team relink');
     const on = positionals[2];
     if (on !== 'on' && on !== 'off') {
       const { remote, on: now } = syncOn(cwd, values.remote);
@@ -235,15 +279,27 @@ async function main(): Promise<void> {
       : `${changed ? 'Removed' : 'Not there:'} Wisdom's two lines in .git/config (remote.${remote}.fetch). Your other fetch settings are as they were.`);
     return;
   }
-  if (command === 'team' && (values.range || values['commit-map'])) throw new Error('--range and --commit-map apply only to team relink');
+  if (command === 'team' && first === 'check') throw new Error('Use: wisdom team check --range <base>..<head>, in CI. A commit\'s guide is written and checked by itself after the commit.');
+  if (command === 'team' && (values.range || values['commit-map'])) throw new Error('--range applies only to team check and team relink, --commit-map only to team relink');
   const explicit = values.data ?? process.env.WISDOM_DATA_DIR;
   const start = path.resolve(values.cwd ?? process.cwd());
   const found = explicit ? path.resolve(explicit) : findDataDir(start);
-  if (!found) throw new Error(`${start} is not inside a Wisdom project. Run: wisdom init`);
+  if (!found) throw new Error(`${start} is not inside a Wisdom project. Run: wisdom connect`);
   const dataDir = found;
+  // On this machine's list of Wisdom projects, for wisdom uninstall: a project set up before the
+  // list existed joins it here (policy 5.36). Not by doctor, which changes nothing.
+  if (command !== 'doctor') rememberProject(path.dirname(dataDir));
   if (command === 'disconnect') {
-    const was = disconnect(dataDir);
-    console.log(`Wisdom is disconnected from ${path.dirname(dataDir)}: its hooks and reading skill are out of the project's settings${was.length ? ` (${was.map(harness => names[harness]).join(', ')})` : ''}. Your recordings are kept.`);
+    // Wisdom's git hooks go too: in a team repo they send sessions with each push.
+    for (const line of disconnectProject(dataDir)) console.log(line);
+    if (!values.delete) return;
+    const yes = await setupIO().ask.yes('Delete this project\'s recordings too? Its .wisdom/ folder and wisdom.yaml go for good, and with them any session you have not pushed to a team. Your agents\' own session files stay.', false);
+    if (yes === undefined) { console.log('Recordings kept: deleting them needs a yes from a person at a terminal. Run wisdom disconnect --delete there.'); process.exitCode = 1; return; }
+    if (!yes) { console.log('Recordings kept.'); return; }
+    await stopService(dataDir);
+    const error = deleteRecordings(path.dirname(dataDir));
+    console.log(error ? `Recordings not deleted: ${error}. Stop what uses them, then run wisdom disconnect --delete again.` : `Recordings deleted: ${dataDir} and ${SETTINGS_FILE}.`);
+    if (error) process.exitCode = 1;
     return;
   }
   if (command === 'doctor') {
@@ -251,20 +307,17 @@ async function main(): Promise<void> {
     // --json: for Usage's health strip, which the daemon fills by running this.
     if (values.json) console.log(JSON.stringify({ version: wisdomVersion(), project: path.dirname(dataDir),
       checks: checks.map(({ level, name, detail, fix }) => ({ level, name, detail, fix })) }));
-    else console.log(formatChecks(path.dirname(dataDir), checks));
+    else console.log(formatChecks(path.dirname(dataDir), checks, paintFor()));
     if (checks.some(check => check.level === 'problem')) process.exitCode = 1;
     return;
   }
-  // track and resume write the hooks again themselves.
-  const stale = ['track', 'resume', 'disconnect'].includes(command) ? [] : staleHooks(dataDir);
-  if (stale.length) console.error(`Wisdom's hooks for ${stale.join(', ')} point to a Wisdom build that has moved, so they cannot run. Run: wisdom init`);
-  // Only a person at a terminal is asked: an agent's shell (some have a terminal), CI, pipes, and the
-  // commands that run unattended go on without a word.
-  const unattended = command === 'mcp' || command === 'daemon' || (command === 'team' && first === 'hooks');
-  const agent = process.env.WISDOM_SESSION || process.env.CLAUDECODE || process.env.CODEX_THREAD_ID || process.env.CI;
-  if (!unattended && !agent && process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY) {
-    const project = path.dirname(dataDir);
-    await remindHooks(project, dataDir, { say: line => console.error(line), ask: askYes, install: () => teamHooks(project, dataDir) });
+  const stale = command === 'disconnect' ? [] : staleHooks(dataDir);
+  if (stale.length) console.error(`Wisdom's hooks for ${stale.join(', ')} point to a Wisdom build that has moved, so they cannot run. Run: wisdom connect`);
+  // In a team repo, missing git hooks are put back by any command but the daemon and the MCP
+  // server, which run unattended and print nothing to a person (policy 5.31).
+  if (command !== 'mcp' && command !== 'daemon') {
+    const repaired = repairHooks(path.dirname(dataDir), dataDir);
+    if (repaired) console.error(repaired);
   }
   if (command === 'daemon') {
     if (first === 'run') {
@@ -288,34 +341,20 @@ async function main(): Promise<void> {
     else throw new Error('Use: wisdom daemon start|stop|status|run');
     return;
   }
-  // `wisdom dashboard`: Usage's earlier name, kept so nothing anyone learned breaks.
-  if (command === 'usage' || command === 'dashboard') {
-    const viewer = (await call(connectionAt(dataDir), '/health')).dashboard;
-    if (!viewer.url) throw new Error(`Usage is not running: ${viewer.reason}`);
-    console.log(viewer.url); return;
+  if (command === 'view') {
+    if (first !== undefined && first !== 'usage' && first !== 'commits') throw new Error('Use: wisdom view [usage | commits [--local|--team]]');
+    if ((values.local || values.team) && first !== 'commits') throw new Error('--local and --team go with wisdom view commits.');
+    // Both pages run with the daemon: started here if it is not running yet.
+    const { usage, commits } = await pages(await ensureDaemon(dataDir, port));
+    if (first === 'usage') { if (!usage.url) throw new Error(`Usage is not running: ${usage.reason}`); console.log(usage.url); return; }
+    if (first === 'commits') { if (!commits.url) throw new Error(`Commits is not running: ${commitsLine(commits)}`); console.log(commits.url); return; }
+    const project = path.dirname(dataDir);
+    console.log(`Usage            ${usage.url ?? `not running: ${usage.reason}`}`);
+    console.log(`Commits (here)   ${commits.url ?? `not running: ${commitsLine(commits)}`}`);
+    if (readPolicy(project)) console.log(`Commits (team)   ${teamAddress(project) ?? 'not deployed yet: an admin runs wisdom commits deploy, once'}`);
+    return;
   }
-  if (command === 'commits') {
-    // Like Usage, it runs with the daemon: started here if it is not running yet.
-    const connection = await ensureDaemon(dataDir, port);
-    let state = (await call(connection, '/health')).commits;
-    for (let attempt = 0; attempt < 50 && state?.status === 'running' && !state.url; attempt++) {
-      await new Promise(resolve => setTimeout(resolve, 100));
-      state = (await call(connection, '/health')).commits;
-    }
-    if (!state?.url) throw new Error(`Commits is not running: ${commitsLine(state)}`);
-    console.log(state.url); return;
-  }
-  if (command === 'track') { process.exitCode = await track(first, values, harnessArgs, dataDir, port); return; }
-  if (command === 'resume') {
-    // The ledger knows the harness, folder and full ID; the harness gets its own resume flag.
-    if (!first) throw new Error('Use: wisdom resume SESSION-ID (the full ID; glance lists them)');
-    const session = await call(await ensureDaemon(dataDir, port), '/resolve', { session: first });
-    const [harness, ...args] = adapter(session.harness).resume(session.captureId);
-    console.error(`Resuming ${session.harness} session ${session.captureId}`);
-    // A session continues in the home it ran in: Wisdom's, or the person's own in a connected project.
-    process.exitCode = await track(harness, { ...values, cwd: session.workspaceRoot }, args, dataDir, port, {}, sessionPlace(dataDir, session.harness, session.source)); return;
-  }
-  if (command === 'handoff') { process.exitCode = await handoff(first, values, [...positionals.slice(2), ...harnessArgs].join(' '), dataDir, port); return; }
+  if (command === 'handoff' || command === 'ask') { process.exitCode = await handoff(first, values, [...positionals.slice(2), ...harnessArgs].join(' '), dataDir, port, command === 'ask'); return; }
   if (command === 'share') { process.exitCode = await share(positionals.slice(1), values, dataDir, port); return; }
   if (command === 'import') { await importShare(first, dataDir, port); return; }
   if (command === 'export') { process.exitCode = await exportMarkdown(first, values, dataDir, port); return; }
@@ -329,8 +368,9 @@ async function main(): Promise<void> {
   };
   const reading = { from: number('--from', values.from), at: number('--at', values.at) };
   if (command === 'open' && !first) throw new Error('Use: wisdom open POSITION --capture CAPTURE|latest');
-  const input = command === 'glance' ? { capture: first, glance: true, commit: values.commit, ...reading } : { capture: values.capture, open: first, ...reading };
-  console.log((await call(await ensureDaemon(dataDir), '/ledger', input)).text);
+  const input = command === 'glance' ? { capture: first, glance: true, commit: values.commit, search: values.search, file: values.file, since: values.since, ...reading } : { capture: values.capture, open: first, ...reading };
+  // A search may build its index first: the first one after a start reads every session.
+  console.log((await call(await ensureDaemon(dataDir), '/ledger', input, values.search || values.file !== undefined ? SEARCH_WAIT : undefined)).text);
 }
 
 /** What the running service is, in the same words whichever command asked. */
@@ -359,15 +399,8 @@ function commitsLine(state: any): string {
 
 /** Stopping something already stopped is not a failure, and "stopped" is only said once it is. */
 async function stopDaemon(dataDir: string): Promise<void> {
-  const file = path.join(dataDir, 'daemon.json');
-  if (!fs.existsSync(file)) { console.log('Wisdom is not running.'); return; }
-  try { await call(connectionAt(dataDir), '/stop', {}); }
-  catch (error) {
-    if (error instanceof Error && error.message.includes('not answering')) { console.log('Wisdom is not running.'); return; }
-    throw error;
-  }
-  for (let attempt = 0; attempt < 50 && fs.existsSync(file); attempt++) await new Promise(resolve => setTimeout(resolve, 100));
-  console.log(fs.existsSync(file) ? 'Wisdom is stopping.' : 'Wisdom stopped.');
+  const state = await stopService(dataDir);
+  console.log(state === 'not running' ? 'Wisdom is not running.' : state === 'stopped' ? 'Wisdom stopped.' : 'Wisdom is stopping.');
 }
 
 /** The daemon's first port is 7434, or wisdom.yaml's daemon.port, with Usage on the next and
@@ -382,37 +415,6 @@ async function runDaemon(dataDir: string, port: number | undefined, viewers: boo
   }
 }
 
-/** Make a folder a Wisdom project: its data folder, Wisdom's hooks in each installed
- * harness's home there, and a running daemon. Running it again repairs the hooks.
- */
-async function init(project: string, values: any, port?: number): Promise<void> {
-  const { dataDir, fresh, settings } = makeProject(project);
-  console.log(fresh ? `Wisdom is set up in ${project}` : `Wisdom was already set up in ${project}. Its hooks and skills are refreshed.`);
-  if (settings) console.log(settings);
-  teamHooks(project, dataDir);
-  await offerSync(project);
-  const known = fresh ? undefined : movedFrom(dataDir);
-  if (known) console.log(`This project moved from ${known}. Its recorded sessions follow it when the daemon starts.`);
-  console.log('\nStart an agent:');
-  const chosen = settingsOrDefaults(project);
-  const found = installedHarnesses(values, project, chosen);
-  const installed = (harness: Connectable, install: () => unknown, next: string) => {
-    if (!harnessOn(chosen, harness)) { console.log(`  ${names[harness].padEnd(12)} off in ${SETTINGS_FILE}, so not set up.`); return; }
-    if (!found.includes(harness)) { console.log(`  ${names[harness].padEnd(12)} not installed. Run wisdom init again after installing it.`); return; }
-    install();
-    console.log(`  ${names[harness].padEnd(12)} ${next}`);
-  };
-  installed('claude-code', () => installClaudeCode(dataDir), 'wisdom track claude');
-  installed('codex', () => installCodex(dataDir), 'wisdom track codex --setup-hooks, trust its hooks in /hooks, then wisdom track codex');
-  installed('pi', () => installPi(dataDir), 'wisdom track pi');
-  const connection = await ensureDaemon(dataDir, port);
-  const health = await call(connection, '/health');
-  console.log(`\nUsage:     ${dashboardLine(health.dashboard)}`);
-  console.log(`Commits:   ${health.commits?.status === 'unavailable' ? commitsLine(health.commits) : 'wisdom commits prints its address'}`);
-  console.log('\nEach agent asks you to log in once for this project. Your global agent settings are not touched.');
-  console.log('Keep .wisdom/ private: it holds your sessions and agent logins, unredacted. Git ignores it, but leave it out of zips and synced folders.');
-}
-
 const names: Record<Connectable, string> = { 'claude-code': 'Claude Code', codex: 'Codex', pi: 'Pi' };
 
 /** The handoff prompt as wisdom.yaml shows it: made by the code that makes every handoff's, with
@@ -423,7 +425,7 @@ function promptsShown(): string {
   const emitted = handoffPrompt(from, false, '', facts, true).split('\n');
   return shownAs('The handoff prompt Wisdom sends, with example facts (to read; not a setting):',
     handoffPrompt(from, false, '<your words>', facts))
-    + shownAs('With --emit, it ends instead:', emitted.slice(emitted.indexOf('Only read: change no files and run nothing that changes anything, even if asked above.')).join('\n'))
+    + shownAs('With wisdom ask, it ends instead:', emitted.slice(emitted.indexOf('Only read: change no files and run nothing that changes anything, even if asked above.')).join('\n'))
     + shownAs('The commit guide prompt (Claude Code writer), up to its per-commit part (to read; not a setting):', guidePromptShown());
 }
 
@@ -446,6 +448,7 @@ function makeProject(project: string): { dataDir: string; fresh: boolean; settin
   fs.mkdirSync(dataDir, { recursive: true });
   if (fresh) writeJson(path.join(dataDir, marker), { project, createdAt: new Date().toISOString() });
   ignoreDataFolder(project);
+  rememberProject(project);
   const excluded = ignoreSettingsFile(project);
   const written = writeSettings(project, promptsShown());
   const settings = written === 'written' ? `Settings: ${SETTINGS_FILE}, every default shown and commented out.${excluded ? ' Git ignores it.' : ''}`
@@ -456,7 +459,7 @@ function makeProject(project: string): { dataDir: string; fresh: boolean; settin
 }
 
 /** In a team-mode repository, Wisdom's git hooks; in a local one, only the post-commit hook,
- * and only when the person enabled the guide model (wisdom guide model enable). Run again, it repairs them. */
+ * and only when the person turned the guide model on (wisdom guide model on). Run again, it repairs them. */
 function teamHooks(project: string, dataDir: string): void {
   try {
     const policy = readPolicy(project);
@@ -465,20 +468,15 @@ function teamHooks(project: string, dataDir: string): void {
       if (old) console.log(old);
       if (!modelOn(dataDir)) return;
       const { dir } = installHooks(project, dataDir, LOCAL_HOOKS);
-      console.log(`A model writes a guide after each commit (wisdom guide model enable): Wisdom's post-commit hook is in ${dir}. Stop it with: wisdom guide model disable`);
+      console.log(`A model writes a guide after each commit (wisdom guide model on): Wisdom's post-commit hook is in ${dir}. Stop it with: wisdom guide model off`);
       return;
     }
     const { dir, chained } = installHooks(project, dataDir);
-    console.log(`Team mode: Wisdom's git hooks are in ${dir}${chained.length ? ` (your own ${chained.join(', ')} still ${chained.length === 1 ? 'runs' : 'run'} first)` : ''}. Turn them off with: wisdom team hooks off`);
+    console.log(`Wisdom's git hooks are in ${dir}${chained.length ? ` (your own ${chained.join(', ')} still ${chained.length === 1 ? 'runs' : 'run'} first)` : ''}.`);
     const waiting = policyCommands(policy).filter(command => !trusted(dataDir, command));
     if (waiting.length) console.log(`${POLICY_FILE} asks to run ${waiting.map(command => `\`${command}\``).join(' and ')} on this machine. `
       + 'Nothing runs until you read it and trust it: wisdom team trust');
   } catch (error) { console.log(`Wisdom's git hooks are not installed. ${error instanceof Error ? error.message : error}`); }
-}
-
-/** Team mode is on here, so the hooks are needed. A team file that cannot be read counts as none. */
-function needsHooks(project: string): boolean {
-  try { return !!readPolicy(project); } catch { return false; }
 }
 
 /** Sessions removed for everyone: the team's dashboard, if there is one, drops them now (gh) or says when. */
@@ -492,90 +490,107 @@ async function afterRemoval(project: string, remote?: string): Promise<void> {
   } catch { /* the removal itself is done; the dashboard catches up at its next build */ }
 }
 
-/** A yes/no question on the terminal. Undefined with no terminal to ask in (a script, CI):
- * then nothing is changed, and the caller says how to do it later. */
-async function askYes(question: string): Promise<boolean | undefined> {
-  if (!process.stdin.isTTY) return undefined;
-  const prompt = createInterface({ input: process.stdin, output: process.stdout });
-  try { return /^y(es)?$/i.test((await prompt.question(`${question} [y/N] `)).trim()); }
-  finally { prompt.close(); }
+/** Usage's and this machine's Commits' state, once Commits has its address (it starts a moment
+ * after the daemon). */
+async function pages(connection: Connection): Promise<{ usage: any; commits: any }> {
+  let health = await call(connection, '/health');
+  for (let attempt = 0; attempt < 50 && health.commits?.status === 'running' && !health.commits.url; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    health = await call(connection, '/health');
+  }
+  return { usage: health.dashboard, commits: health.commits };
 }
 
-/** In a team-mode repository, ask before adding Wisdom's two lines to the remote's fetch list,
- * so `git pull` brings the team's commit links and records. It edits .git/config, so it asks. */
-async function offerSync(project: string): Promise<void> {
-  let state: { remote: string; on: boolean };
-  try { if (!readPolicy(project)) return; state = syncOn(project); } catch { return; }
-  if (state.on) return;
-  const later = `To have git pull bring the team's commit links and records, run: wisdom team sync on`;
-  const yes = await askYes(`Let git pull bring the team's commit links and records too? This adds two lines to remote.${state.remote}.fetch in .git/config (undo: wisdom team sync off).`);
-  if (yes === undefined) { console.log(later); return; }
-  if (!yes) { console.log(`Not changed. ${later}`); return; }
-  try { setSync(project, true); console.log(`git pull now brings them, into refs/wisdom/fetched/. Undo: wisdom team sync off`); }
-  catch (error) { console.log(`Not changed: ${error instanceof Error ? error.message : error}`); }
+/** The team's deployed Commits, as `wisdom commits deploy` wrote it in wisdom-team.yaml. */
+function teamAddress(project: string): string | undefined {
+  try { return (readPolicy(project) as { commits?: { url?: string } } | undefined)?.commits?.url; } catch { return undefined; }
 }
 
-/** After `wisdom team init`: offer the CI job that links squash and rebase merges GitHub makes. */
-async function offerWorkflow(project: string): Promise<void> {
-  const file = workflowFile(project);
-  if (fs.existsSync(file)) { console.log(`The CI job that links GitHub's merges is already there: ${file}`); return; }
-  const what = 'a GitHub Actions job that, after each merge, links the commits GitHub squashed or rebased to their records (it needs contents: write to push Wisdom\'s refs)';
-  const yes = await askYes(`Also write ${path.relative(project, file)}, ${what}?`);
-  if (yes === undefined) { console.log(`Not written (no terminal to ask in). ${what[0].toUpperCase()}${what.slice(1)} is in docs/team.md#ci; without it, merges made on GitHub stay unlinked until someone runs wisdom team relink.`); return; }
-  if (!yes) { console.log('Not written. Without it, merges made on GitHub stay unlinked until someone runs wisdom team relink (docs/team.md#ci).'); return; }
-  console.log(`Wrote ${writeWorkflow(project)}. Commit it with ${POLICY_FILE}.`);
+function teamAddressMissing(project: string): string {
+  let team = false;
+  try { team = !!readPolicy(project); } catch { /* a broken file: no address either */ }
+  return team ? 'The team\'s Commits is not deployed yet: an admin runs wisdom commits deploy, once, and commits wisdom-team.yaml. This machine\'s: wisdom view commits'
+    : 'This repository is not in team mode, so there is no team Commits. This machine\'s: wisdom view commits';
 }
 
-/** The harnesses that run here: each is asked for its version. */
+/** Questions for a person at a terminal; with no one to ask, none (setup.ts says what then). */
+function setupIO(): SetupIO {
+  return { say: line => console.log(line), ask: atTerminal() ? terminalAsker() : unattended };
+}
+
+/** `wisdom commits deploy`, as connect offers it. */
+async function deployDashboard(project: string): Promise<void> {
+  const { deployCommits, terminalIO } = await import('./visualizer/deploy.js');
+  await deployCommits(project, terminalIO());
+}
+
+/** The harnesses that run here: each is asked for its version, whatever wisdom.yaml says. */
 function installedHarnesses(values: any, project: string, settings: Settings): Connectable[] {
   const programs: Record<Connectable, () => Command> = {
     'claude-code': () => resolveCommand(values['claude-bin'] ?? harnessPath(project, settings, 'claude-code') ?? 'claude'),
     codex: () => resolveCommand(values['codex-bin'] ?? harnessPath(project, settings, 'codex') ?? 'codex'),
     pi: () => piCommand(values['pi-entry'] ?? harnessPath(project, settings, 'pi')),
   };
-  return (Object.keys(programs) as Connectable[]).filter(harness => harnessOn(settings, harness)).filter(harness => {
+  return (Object.keys(programs) as Connectable[]).filter(harness => {
     try { const { command, args } = programs[harness](); execFileSync(command, [...args, '--version'], { windowsHide: true, stdio: 'ignore' }); return true; }
     catch { return false; }
   });
 }
 
-/** Record plain `claude`, `codex` and `pi` in this project with the person's own login. */
+/** `wisdom connect`: every installed agent is recorded; a question only about team mode
+ * (setup.ts: in a repository with a remote, whether it shares sessions with a team), then
+ * Wisdom's hook in each agent's settings, so
+ * plain `claude`, `codex` and `pi` started here record with the person's own login, and so do
+ * their own resumes. An agent whose project settings git tracks is left out, and the reason said:
+ * Wisdom never writes this machine's paths into a file teammates get (policy 5.32). Run again,
+ * it refreshes all of it. */
 async function connectProject(project: string, values: any, port?: number): Promise<void> {
   const { dataDir, fresh, settings } = makeProject(project);
+  markDisconnected(dataDir, false);
+  const io = setupIO();
+  console.log(fresh ? `Setting up Wisdom in ${project}.` : `Wisdom is already set up in ${project}: its hooks and skills are refreshed.`);
+  const known = fresh ? undefined : movedFrom(dataDir);
+  if (known) console.log(`This project moved from ${known}. Its recorded sessions follow it when the daemon starts.`);
+  const before = settingsOrDefaults(project);
+  const found = installedHarnesses(values, project, before);
+  const { on: chosen, off } = agentsToRecord(found, before);
+  const team = await chooseTeam(project, io, () => deployDashboard(project));
   teamHooks(project, dataDir);
-  await offerSync(project);
-  const chosen = settingsOrDefaults(project);
-  const found = installedHarnesses(values, project, chosen);
-  const result = connect(dataDir, found);
-  console.log(`${fresh ? 'Wisdom is set up in' : 'Wisdom is connected in'} ${project}. Start your agent here as you always do, with your own login:\n`);
+  if (team !== 'local') await offerSync(project, io);
+
+  const result = connect(dataDir, chosen, new Date(), off);
   const next: Record<Connectable, string> = {
     'claude-code': 'claude   (start it in this folder, not a subfolder)',
     codex: 'codex    (trust this project if it asks, then review Wisdom\'s hooks once in /hooks)',
     pi: 'pi       (start it in this folder, and trust this project when it asks)',
   };
+  console.log('\nStart your agent here as you always do, with your own login:');
   for (const harness of Object.keys(names) as Connectable[]) {
-    const line = !harnessOn(chosen, harness)
-      ? `off in ${SETTINGS_FILE}, so not set up.${result.kept.includes(harness) ? ' Its earlier connection was left as it was; wisdom disconnect removes all of Wisdom\'s.' : ''}`
-      : result.connected.includes(harness) ? next[harness]
-      : result.kept.includes(harness) ? `not found now, so its earlier connection was left as it was (git still ignores its files). Run wisdom connect again where ${harness === 'claude-code' ? 'claude' : harness} is on PATH to refresh it.`
-      : !found.includes(harness) ? 'not installed. Run wisdom connect again after installing it.'
-      : `not connected: git tracks ${path.relative(project, settingsFile(dataDir, harness, 'project'))}, and Wisdom will not put this machine's paths in it. Use wisdom track ${harness === 'claude-code' ? 'claude' : harness}.`;
+    let line: string;
+    if (result.kept.includes(harness)) line = `not found now, so its earlier connection was left as it was (git still ignores its files). Run wisdom connect again where ${harness === 'claude-code' ? 'claude' : harness} is on PATH to refresh it.`;
+    else if (!found.includes(harness)) line = 'not installed. Run wisdom connect again after installing it.';
+    else if (!chosen.includes(harness)) line = `off in ${SETTINGS_FILE} (harnesses), so not recorded.`;
+    else if (result.connected.includes(harness)) line = next[harness];
+    else line = `not recorded: git tracks ${path.relative(project, settingsFile(dataDir, harness, 'project'))}, and Wisdom will not put this machine's paths in a file your teammates get. Untrack it (git rm --cached) and run wisdom connect again to record it.`;
     console.log(`  ${names[harness].padEnd(12)} ${line}`);
   }
-  console.log(`\nWisdom added its hook${chosen.skill === false ? '' : ' and reading skill'} to: ${result.files.map(file => path.relative(project, file)).join(', ') || 'nothing'}.`);
-  console.log(result.excluded ? 'They are listed in .git/info/exclude, so git ignores them and they never reach your teammates. wisdom disconnect removes them.'
-    : 'This folder is not a git repository, so nothing was excluded from git. wisdom disconnect removes them.');
+  if (result.files.length) {
+    console.log(`\nWisdom added its hook${before.skill === false ? '' : ' and reading skill'} to: ${result.files.map(file => path.relative(project, file)).join(', ') || 'nothing'}.`);
+    console.log(result.excluded ? 'They are listed in .git/info/exclude, so git ignores them and they never reach your teammates. wisdom disconnect removes them.'
+      : 'This folder is not a git repository, so nothing was excluded from git. wisdom disconnect removes them.');
+  }
   await ensureDaemon(dataDir, port);
   if (settings) console.log(settings);
   console.log('Keep .wisdom/ private: it holds your sessions, unredacted. Git ignores it, but leave it out of zips and synced folders.');
 }
 
-/** Start a harness in this project. Tracked (`place` home), it runs with its home in the
- * project's data folder, whose hooks record it. Connected (`place` project), it runs with the
- * person's own home and login, and the project's settings record it. With `output`, it runs
- * in the background (see runHarness).
+/** Start a harness in this project, for handoff and clone. Connected (`place` project), it runs
+ * with the person's own home and login, and the project's settings record it. `place` home only
+ * continues a session an earlier version recorded in Wisdom's separate login: it runs with that
+ * home in the data folder, whose hooks record it; no new session starts there (policy 5.32).
+ * With `output`, it runs in the background (see runHarness).
  */
-async function track(harness: string | undefined, values: any, args: string[], dataDir: string, port?: number, env: Record<string, string> = {}, place: Place = 'home', output?: Output): Promise<number> {
+async function startAgent(harness: string | undefined, values: any, args: string[], dataDir: string, port: number | undefined, env: Record<string, string>, place: Place, output?: Output): Promise<number> {
   const name = harnessByCommand[harness ?? ''];
   if (place === 'project' && name && hookState(dataDir, name as Connectable, 'project') === 'none') {
     throw new Error(`This ${names[name as Connectable]} session runs with your own login, and this project is not connected, so it would not be recorded. Run: wisdom connect`);
@@ -586,25 +601,21 @@ async function track(harness: string | undefined, values: any, args: string[], d
   const cwd = place === 'project' && name !== 'codex' ? path.dirname(path.resolve(dataDir)) : asked;
   if (path.relative(cwd, asked)) console.error(`Starting in ${cwd}, the project's folder: there ${names[name as Connectable]} loads the settings that record it.`);
   const cliPath = fileURLToPath(new URL('./cli.js', import.meta.url));
-  if (values['pi-entry'] && harness !== 'pi') throw new Error('--pi-entry applies only to track pi');
-  if (values['claude-bin'] && harness !== 'claude') throw new Error('--claude-bin applies only to track claude');
-  if ((values['codex-bin'] || values['setup-hooks'] || values['trust-all-hooks']) && harness !== 'codex') {
-    throw new Error('--codex-bin, --setup-hooks and --trust-all-hooks apply only to track codex');
+  if (values['pi-entry'] && harness !== 'pi') throw new Error('--pi-entry applies only to a Pi session');
+  if (values['claude-bin'] && harness !== 'claude') throw new Error('--claude-bin applies only to a Claude Code session');
+  if ((values['codex-bin'] || values['trust-all-hooks']) && harness !== 'codex') {
+    throw new Error('--codex-bin and --trust-all-hooks apply only to a Codex session');
   }
   // Another installation: the flag, or else the one wisdom.yaml names.
   const project = path.dirname(path.resolve(dataDir));
   const chosen = settingsOrDefaults(project);
   const launch: Launch = harness === 'pi' ? launchPi({ entry: values['pi-entry'] ?? harnessPath(project, chosen, 'pi'), args, dataDir, place })
-    : harness === 'claude' ? launchClaudeCode({ command: values['claude-bin'] ?? harnessPath(project, chosen, 'claude-code'), args, dataDir, cliPath, place })
-    : harness === 'codex' ? await launchCodex({ command: values['codex-bin'] ?? harnessPath(project, chosen, 'codex'), args, dataDir, cliPath, cwd, setupHooks: values['setup-hooks'], trustAllHooks: values['trust-all-hooks'], place })
-    : (() => { throw new Error('Use: wisdom track pi|claude|codex'); })();
-  if (launch.setupOnly) console.error('Open /hooks in Codex, review and trust the Wisdom hooks, then quit and run wisdom track codex. '
-    + 'Until they are trusted, sessions are read from their files only.');
-  else {
-    await ensureDaemon(dataDir, port);
-    console.error(place === 'project' ? 'Wisdom records this session through the project\'s settings, with your own login.'
-      : 'Wisdom is recording sessions in this harness home.');
-  }
+    : harness === 'claude' ? launchClaudeCode({ command: values['claude-bin'] ?? harnessPath(project, chosen, 'claude-code'), args, dataDir, place })
+    : harness === 'codex' ? await launchCodex({ command: values['codex-bin'] ?? harnessPath(project, chosen, 'codex'), args, dataDir, cwd, trustAllHooks: values['trust-all-hooks'], place })
+    : (() => { throw new Error(`Wisdom cannot start ${harness}: use claude, codex or pi`); })();
+  await ensureDaemon(dataDir, port);
+  console.error(place === 'project' ? 'Wisdom records this session through the project\'s settings, with your own login.'
+    : 'Wisdom records this session in the separate login it ran in (from an earlier version of Wisdom).');
   // The ledger skill calls this installation's CLI from the project.
   const own = { ...env, ...launch.env, WISDOM_CLI_PATH: cliPath };
   return output ? runInBackground(launch, cwd, own, output) : runHarness(launch, cwd, { ...withoutCaller(process.env), ...own });
@@ -669,7 +680,7 @@ async function clone(ref: string | undefined, values: any, dataDir: string, port
     const shown = plan.differing.slice(0, 5).join(', ') + (plan.differing.length > 5 ? `, and ${plan.differing.length - 5} more` : '');
     console.error(`Note: ${plan.differing.length === 1 ? '1 file differs' : `${plan.differing.length} files differ`} on disk from what this session remembers: ${shown}.`);
   }
-  try { return await track(plan.command, { ...values, cwd: project }, plan.args, dataDir, port, {}, plan.place); }
+  try { return await startAgent(plan.command, { ...values, cwd: project }, plan.args, dataDir, port, {}, plan.place); }
   catch (error) {
     // The copy is already saved, so say how to start it once the agent can run.
     const later = resumeCommands(dataDir, plan.source.manifest.harness, plan.sessionId, project, plan.file);
@@ -725,51 +736,57 @@ async function importShare(file: string | undefined, dataDir: string, port?: num
   console.log(`Read-only, as recorded on the sender's machine. Read it with: wisdom glance ${result.sessions[0].captureId.slice(0, 8)}`);
 }
 
-/** Continue work in another session that reads this one first: a new session in any harness,
- * or an existing one resumed, opened in this terminal. Emitted, it runs in the background instead
- * and changes nothing (each adapter's `background` holds it to reading); this command waits and
- * prints its reply, and stopping the wait (Ctrl+C) leaves it working. The work goes on in that
- * session later, with `wisdom resume`. A running session cannot take outside input, so for one
- * the prompt is printed to paste instead.
+/** `wisdom handoff`: continue work in another session that reads this one first, a new session
+ * in any harness or an existing one resumed, opened in this terminal. `wisdom ask` (`emit`): the
+ * same in the background, changing nothing (each adapter's `background` holds it to reading);
+ * this command waits and prints its reply and the agent's own command that continues it, and
+ * stopping the wait (Ctrl+C) leaves it working. A running session cannot take outside input, so
+ * for one the prompt is printed to paste instead.
  */
-async function handoff(target: string | undefined, values: any, words: string, dataDir: string, port?: number): Promise<number> {
-  if (!target) throw new Error('Use: wisdom handoff claude|codex|pi|SESSION-ID [--from SESSION-ID] [--emit] ["what it should know"]');
+async function handoff(target: string | undefined, values: any, words: string, dataDir: string, port?: number, emit = false): Promise<number> {
+  const verb = emit ? 'ask' : 'handoff';
+  if (!target) throw new Error(emit ? 'Use: wisdom ask claude|codex|SESSION-ID [--source SESSION-ID] "what to answer"'
+    : 'Use: wisdom handoff claude|codex|pi|SESSION-ID [--source SESSION-ID] ["what it should know"]');
   const connection = await ensureDaemon(dataDir, port);
-  const emit = Boolean(values.emit);
-  const plan = await planHandoff(connection, target, values.from, words, path.dirname(path.resolve(dataDir)), process.env.WISDOM_SESSION, emit);
+  const plan = await planHandoff(connection, target, values.source, words, path.dirname(path.resolve(dataDir)), process.env.WISDOM_SESSION, emit);
   if (plan.target?.status === 'recording') {
     console.error(`Session ${plan.target.captureId} is still running, so Wisdom cannot start it. Paste this into it instead,`
-      + ` or hand the work to a new session: wisdom handoff ${plan.command} --from ${plan.from.captureId}${emit ? ' --emit' : ''}\n`);
+      + ` or ${emit ? 'ask' : 'hand the work to'} a new session: wisdom ${verb} ${plan.command} --source ${plan.from.captureId}\n`);
     console.log(plan.prompt);
     return 1;
   }
   if (plan.note) console.error(`Note: ${plan.note}`);
   const reads = `it reads ${plan.from.harness} session ${plan.from.captureId} first.`;
-  console.error(emit ? `Handing off to ${plan.target ? `${plan.target.harness} session ${plan.target.captureId}` : `a new ${plan.command} session`}, in the background; ${reads}`
+  console.error(emit ? `Asking ${plan.target ? `${plan.target.harness} session ${plan.target.captureId}` : `a new ${plan.command} session`}, in the background; ${reads}`
     : plan.target ? `Resuming ${plan.target.harness} session ${plan.target.captureId}; ${reads}` : `Starting a new ${plan.command} session; ${reads}`);
-  // A resumed session continues in the home it ran in; a new one runs connected when this project is.
-  const place = plan.target ? sessionPlace(dataDir, plan.target.harness, plan.targetSource)
-    : hookState(dataDir, harnessByCommand[plan.command] as Connectable, 'project') === 'none' ? 'home' : 'project';
-  if (!emit) return track(plan.command, { ...values, cwd: plan.cwd ?? values.cwd }, plan.args, dataDir, port, plan.env, place);
+  // A resumed session continues in the home it ran in (an earlier version's separate login, for
+  // an old one); a new one always runs connected.
+  const place = plan.target ? sessionPlace(dataDir, plan.target.harness, plan.targetSource) : 'project';
+  if (!emit) return startAgent(plan.command, { ...values, cwd: plan.cwd ?? values.cwd }, plan.args, dataDir, port, plan.env, place);
   const folder = path.join(dataDir, 'handoffs');
   fs.mkdirSync(folder, { recursive: true });
   const base = path.join(folder, plan.handoffId);
   const output = { reply: `${base}.txt`, log: `${base}.log`, code: `${base}.code`, spec: `${base}.json` };
-  process.once('SIGINT', () => { console.error(`\nStopped waiting. The handoff goes on; its answer will be in ${output.reply}`); process.exit(130); });
-  const code = await track(plan.command, { ...values, cwd: plan.cwd ?? values.cwd }, plan.args, dataDir, port, plan.env, place, output);
+  process.once('SIGINT', () => { console.error(`\nStopped waiting. The session goes on; its answer will be in ${output.reply}`); process.exit(130); });
+  const code = await startAgent(plan.command, { ...values, cwd: plan.cwd ?? values.cwd }, plan.args, dataDir, port, plan.env, place, output);
   if (code !== 0) {
     const last = fs.readFileSync(output.log, 'utf8').trim().split(/\r?\n/).at(-1);
-    console.error(`Handoff failed: ${plan.command} exited with code ${code}${last ? `: ${last}` : ''}. Its log: ${output.log}`);
+    console.error(`No answer: ${plan.command} exited with code ${code}${last ? `: ${last}` : ''}. Its log: ${output.log}`);
     return code;
   }
   // Its hooks report the session it ran in; without them Wisdom cannot say which it was.
   const session: string | undefined = plan.target?.captureId
     ?? await call(connection, '/resolve', { handoff: plan.handoffId }).then(found => found.captureId, () => undefined);
   const reply = fs.readFileSync(output.reply, 'utf8').trim();
-  console.log(session ? `Handoff complete: ${plan.target ? `${plan.target.harness} session ${session} continued after` : `new ${plan.command} session ${session} continues`} ${plan.from.captureId}.`
-    : `Handoff finished, but Wisdom has no record of it: ${plan.command}'s hooks did not report. Run: wisdom doctor`);
+  console.log(session ? `Answered: ${plan.target ? `${plan.target.harness} session ${session}, after reading` : `new ${plan.command} session ${session}, after reading`} ${plan.from.captureId}.`
+    : `Answered, but Wisdom has no record of it: ${plan.command}'s hooks did not report. Run: wisdom doctor`);
   if (reply) console.log(`\n${reply}`);
-  if (session) console.log(`\nRead what it did: wisdom glance ${session}`);
+  if (session) {
+    console.log(`\nRead what it did: wisdom glance ${session}`);
+    const source = (await call(connection, '/resolve', { session }).catch(() => undefined))?.source;
+    const later = resumeCommands(dataDir, plan.target?.harness ?? harnessByCommand[plan.command], session, path.resolve(plan.cwd ?? values.cwd ?? path.dirname(dataDir)), source);
+    console.log(`Continue it: ${process.platform === 'win32' ? later.powershell : later.posix}`);
+  }
   return 0;
 }
 
@@ -798,7 +815,7 @@ async function runInBackground(launch: Launch, cwd: string, env: Record<string, 
 }
 
 /** `wisdom handoff-run`: run one background harness, its output to files, then its exit code,
- * which the waiting `wisdom handoff --emit` reads. */
+ * which the waiting `wisdom ask` reads. */
 function runBackgroundHarness(specFile: string): Promise<void> {
   const spec = JSON.parse(fs.readFileSync(specFile, 'utf8'));
   fs.rmSync(specFile, { force: true });
@@ -859,20 +876,21 @@ async function teamCommand(command: string, args: string[], values: { remote?: s
   const project = path.dirname(dataDir);
   const [action, session] = args;
   if (command === 'guide') {
-    if (!action) throw new Error('Use: wisdom guide <commit> [--model] [--ignore "<session>: <reason>"], or wisdom guide model enable|disable. A commit\'s guide is shown by wisdom glance --commit <commit>.');
-    if (action === 'on' || action === 'off') throw new Error(`wisdom guide ${action} is now: wisdom guide model ${action === 'on' ? 'enable' : 'disable'}. Every agent commit has a guide; this is only whether a model writes it.`);
-    if (action === 'model' && session !== 'enable' && session !== 'disable') throw new Error('Use: wisdom guide model enable|disable');
+    if (!action) throw new Error('Use: wisdom guide <commit> [--model] [--ignore "<session>: <reason>"], or wisdom guide model on|off. A commit\'s guide is shown by wisdom glance --commit <commit>.');
+    if (action === 'on' || action === 'off') throw new Error(`wisdom guide ${action} is now: wisdom guide model ${action}. Every agent commit has a guide; this is only whether a model writes it.`);
+    if (action === 'model' && (session === 'enable' || session === 'disable')) throw new Error(`wisdom guide model ${session} is now: wisdom guide model ${session === 'enable' ? 'on' : 'off'}`);
+    if (action === 'model' && session !== 'on' && session !== 'off') throw new Error('Use: wisdom guide model on|off');
     if (action !== 'model' && session) throw new Error('Unexpected positional arguments');
     if (action === 'model' && (values.model || values.ignore)) throw new Error('--model and --ignore go with wisdom guide <commit>.');
     const team = !!readPolicy(project);
     if (action === 'model') {
-      setModel(dataDir, session === 'enable');
+      setModel(dataDir, session === 'on');
       if (team) {
-        console.log(session === 'enable' ? `A model writes the guides of your commits with agent work, reading their sessions since your previous commit (${guideModel(project)} through your Claude Code, unless wisdom-team.yaml names another writer). A push waits for guides still being written. Stop it with: wisdom guide model disable`
+        console.log(session === 'on' ? `A model writes the guides of your commits with agent work, reading their sessions since your previous commit (${guideModel(project)} through your Claude Code, unless wisdom-team.yaml names another writer). A push waits for guides still being written. Stop it with: wisdom guide model off`
           : 'No model writes your commit guides: Wisdom writes a plain one from each commit\'s record, naming the turns that made it and quoting what was asked in each. It costs nothing and does not explain why beyond those requests. For one commit, before you push it: wisdom guide <commit> --model');
         return 0;
       }
-      if (session === 'disable') {
+      if (session === 'off') {
         const removed = removeHooks(project, LOCAL_HOOKS);
         console.log(`No model writes guides after your commits${removed.length ? '; Wisdom\'s post-commit hook is removed' : ''}. `
           + 'wisdom glance --commit still shows a plain guide built from the record, and wisdom guide <commit> --model writes a model guide on request.');
@@ -882,10 +900,10 @@ async function teamCommand(command: string, args: string[], values: { remote?: s
         const { dir, chained } = installHooks(project, dataDir, LOCAL_HOOKS);
         console.log(`After each commit with agent work, a model now writes its guide (${guideModel(project)} through your Claude Code), reading its sessions since your previous commit. `
           + `Wisdom's post-commit hook is in ${dir}${chained.length ? ' (your own post-commit still runs first)' : ''}. `
-          + 'Your commit messages are not changed, and nothing is pushed: guides stay in this clone\'s refs/wisdom. Stop it with: wisdom guide model disable');
+          + 'Your commit messages are not changed, and nothing is pushed: guides stay in this clone\'s refs/wisdom. Stop it with: wisdom guide model off');
         return 0;
       } catch (error) {
-        console.log(`The guide model is enabled, but the hook that starts them is not installed. ${error instanceof Error ? error.message : error}`);
+        console.log(`The guide model is on, but the hook that starts it is not installed. ${error instanceof Error ? error.message : error}`);
         return 1;
       }
     }
@@ -895,23 +913,9 @@ async function teamCommand(command: string, args: string[], values: { remote?: s
     console.log(`Kept in refs/wisdom/records/${record.commit.sha}${team ? ', and sent with your next push, when it becomes final if it passed. CI does not run for a guide alone: re-run the check after that push.' : ', on this machine only'}. Read it: wisdom glance --commit ${sha}`);
     return 0;
   }
-  if (command === 'check') throw new Error('Use: wisdom check --range <base>..<head>, in CI. A commit\'s guide is written and checked by itself after the commit.');
+  if (command === 'check') throw new Error('Use: wisdom team check --range <base>..<head>, in CI. A commit\'s guide is written and checked by itself after the commit.');
   if (action === 'trust') return trustTeamCommands(project, dataDir);
-  if (action === 'hooks') {
-    if (session === 'off') {
-      const removed = removeHooks(project);
-      console.log(removed.length ? `Removed Wisdom's ${removed.join(', ')} hooks.${needsHooks(project) ? ' This is a team project, so your agent work is no longer sent to the team when you push, and Wisdom asks once a day to set them up again.' : ''}` : 'Wisdom\'s git hooks were not installed.');
-      // Its lines in the fetch list go too: hooks off undoes what hooks on offered.
-      try { if (readPolicy(project) && setSync(project, false).changed) console.log('Removed Wisdom\'s two lines from the remote\'s fetch list in .git/config, too.'); } catch { /* no remote: nothing to undo */ }
-      return 0;
-    }
-    if (session !== 'on') throw new Error('Use: wisdom team hooks on|off');
-    if (!readPolicy(project)) throw new Error(`This repository has no ${POLICY_FILE}, so it is in local mode and needs no git hooks.`);
-    const { dir, chained } = installHooks(project, dataDir);
-    console.log(`Wisdom's git hooks are in ${dir}${chained.length ? `; your own ${chained.join(', ')} still run first` : ''}.`);
-    await offerSync(project);
-    return 0;
-  }
+  if (action === 'hooks') throw new Error('wisdom team hooks is gone: in a team repo Wisdom\'s git hooks are always on, and any wisdom command puts them back if they go missing. wisdom disconnect removes them, and stops recording here.');
   const connection = await ensureDaemon(dataDir);
   if (action === 'push') {
     const result = await call(connection, '/team', { action: 'push', remote: values.remote });
@@ -942,5 +946,5 @@ async function teamCommand(command: string, args: string[], values: { remote?: s
     if (result.removed.length) await afterRemoval(project, values.remote);
     return 0;
   }
-  throw new Error('Use: wisdom team init|trust|hooks on|off|push|fetch|delete <session>|prune');
+  throw new Error('Use: wisdom team trust|sync on|off|push|fetch|delete <session>|prune|check|relink');
 }

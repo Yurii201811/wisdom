@@ -6,6 +6,7 @@ import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { backups, repair, repairTargets, restore } from '../setup/repair.js';
+import { keepSearched } from '../read/discovery.js';
 import { Captures } from '../record/captures.js';
 import { SharedLibrary, readLedger, readView } from '../share/shared.js';
 import { hookSchema, viewSchema } from '../core/schema.js';
@@ -26,7 +27,8 @@ import { deleteTeamSession, fetchTeam, prune, push } from '../team/team.js';
 // 17: /team; commit records.
 // 18: /guide removed: guides are written by the git hooks.
 // 19: /resolve finds the session that took a handoff.
-export const CAPTURE_API = 19;
+// 20: glance with search, file and since.
+export const CAPTURE_API = 20;
 
 const cli = fileURLToPath(new URL('../cli.js', import.meta.url));
 
@@ -113,6 +115,8 @@ export async function startDaemon(dataDir: string, port = 7434, options: { dashb
   const library = new SharedLibrary(path.join(dataDir, 'shared'));
   const watcher = new CommitWatcher(captures, dataDir);
   const checks = doctor(dataDir);
+  // What a deletion took out must not stay in the search index either.
+  const forgetSearched = () => keepSearched(captures, [...captures.database.manifests().map(m => m.captureId), ...library.all.flatMap(store => store.ids)]);
   const token = randomBytes(32).toString('hex');
   let dashboard: ReturnType<typeof startDashboard> | undefined;
   let commits: ReturnType<typeof startCommits> | undefined;
@@ -139,7 +143,7 @@ export async function startDaemon(dataDir: string, port = 7434, options: { dashb
       }
       if (request.method !== 'POST') { send(404, { error: 'Unknown route' }); return; }
       const input = await body(request);
-      if (url.pathname === '/ledger') { send(200, { text: readLedger(captures, library, input) }); return; }
+      if (url.pathname === '/ledger') { send(200, { text: await readLedger(captures, library, input) }); return; }
       if (url.pathname === '/view') { send(200, readView(captures, library, viewSchema.parse(input))); return; }
       if (url.pathname === '/import') { send(200, importShare(captures, library, input)); return; }
       // Every hook and the Pi extension: the session the event names picks its record.
@@ -163,12 +167,12 @@ export async function startDaemon(dataDir: string, port = 7434, options: { dashb
         const { action, remote, session } = (input ?? {}) as { action?: string; remote?: string; session?: string };
         watcher.poll(true);
         if (action === 'push') { send(200, push(captures, dataDir, remote)); return; }
-        if (action === 'fetch') { send(200, fetchTeam(captures, library, dataDir, remote)); return; }
+        if (action === 'fetch') { const result = fetchTeam(captures, library, dataDir, remote); forgetSearched(); send(200, result); return; }
         if (action === 'delete' && session) { send(200, { key: deleteTeamSession(captures, dataDir, session, remote) }); return; }
         if (action === 'prune') { send(200, { removed: prune(captures, remote) }); return; }
         throw new Error('Use action push, fetch, delete (with session) or prune.');
       }
-      if (url.pathname === '/delete') { send(200, deleteSessions(captures, input)); return; }
+      if (url.pathname === '/delete') { const result = deleteSessions(captures, input); forgetSearched(); send(200, result); return; }
       if (url.pathname === '/storage') { send(200, captures.storage()); return; }
       if (url.pathname === '/doctor') { send(200, await checks((input as any)?.fresh === true)); return; }
       if (url.pathname === '/repair') {
@@ -195,6 +199,8 @@ export async function startDaemon(dataDir: string, port = 7434, options: { dashb
   // A daemon nobody can find must not keep the port: close and fail, so the next start can take it.
   try { writeJson(path.join(dataDir, 'daemon.json'), connection); }
   catch (error) { server.close(); captures.shutdown(); captures.database.close(); fs.unlinkSync(lock); throw error; }
+  // The search index is not read ahead: the first search builds it (prepareSearch), so a person
+  // who never searches pays nothing for it.
   timer = setInterval(() => { captures.poll(); library.poll(); watcher.poll(); }, 500);
   // Optional viewer. Started after daemon.json exists, since it reads it to connect.
   if (options.dashboardPort) dashboard = startDashboard(dataDir, options.dashboardPort);

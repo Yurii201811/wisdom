@@ -38,7 +38,7 @@ function readStdin(): string {
  * (Husky's `.husky/`) is shared with the team, so Wisdom does not write into it. None of them
  * ever fails a commit or a push: CI is where a missing guide is enforced.
  *
- * In local mode there are none, unless the person runs `wisdom guide model enable`: then only
+ * In local mode there are none, unless the person runs `wisdom guide model on`: then only
  * post-commit, so a model writes a guide after each commit. The commit message stays as it
  * is, and nothing is pushed: the record and its guide live in this clone's refs/wisdom.
  */
@@ -345,7 +345,7 @@ export function pushNotes(result: Pick<PushResult, 'lost' | 'changed' | 'remote'
 export function runGitHook(name: string, args: string[], dataDir: string, log: (line: string) => void = line => process.stderr.write(line + '\n'), input?: string): void {
   const project = path.dirname(dataDir);
   try {
-    // Local mode runs only what `wisdom guide model enable` installed: the job after each commit. A job
+    // Local mode runs only what `wisdom guide model on` installed: the job after each commit. A job
     // goes by the switch as it was at its commit.
     const snapshot = name === 'record' && args[0] ? readJob(dataDir, args[0])?.settings : undefined;
     if (!readPolicy(project) && !((name === 'post-commit' && modelOn(dataDir)) || (name === 'record' && (snapshot?.guides ?? modelOn(dataDir))))) {

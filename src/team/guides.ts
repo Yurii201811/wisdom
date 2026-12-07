@@ -120,7 +120,7 @@ export function fillFromPlain(given: string, record: CommitRecord, stores: (id: 
 // ---------- the person's own switch ----------
 
 /** Every commit with agent work has a guide: plain, from the record (plain.ts), unless a model writes
- * this person's (`guides.useModel` in wisdom.yaml, `wisdom guide model enable`; policy 6.4). Off by
+ * this person's (`guides.useModel` in wisdom.yaml, `wisdom guide model on`; policy 6.4). Off by
  * default, so a push never waits for a model. In local mode, enabling it also installs the one
  * post-commit hook that starts the writer. Before 0.6.2 the setting was `guides.on`, still read. */
 export function modelOn(dataDir: string): boolean {

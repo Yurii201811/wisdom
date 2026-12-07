@@ -88,7 +88,9 @@ test('the daemon reports storage, health and repairs', async () => {
 
     const health = await call(c, '/doctor', { fresh: true }, 120_000);
     const claude = health.checks.find((check: any) => check.name === 'Claude Code');
-    assert.equal(claude.level, 'problem');
+    // Hooks only in an earlier version's separate home: a note (plain claude here records nothing), still repairable.
+    assert.equal(claude.level, 'note');
+    assert.match(claude.detail, /separate login from an earlier version/);
     assert.ok(health.checks.some((check: any) => check.name === 'Daemon'));
 
     const plan = await call(c, '/repair', { action: 'plan' });

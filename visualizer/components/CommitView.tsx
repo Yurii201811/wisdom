@@ -105,6 +105,9 @@ function Callouts({ commit }: { commit: Commit }) {
   const missing = commit.reasons.filter(r => r.code === 'session-missing');
   if (missing.length) out.push(<div key="sm" className="callout bad"><b>{missing.length === 1 ? 'Session missing' : `${missing.length} sessions missing`} {PLACE.on}</b>
     <div className="small">The record names {missing.map(r => short(r.session?.split('/').pop() ?? '')).join(', ')}; this build does not have {missing.length === 1 ? 'it' : 'them'}. Only the recorder&apos;s machine can say why.</div></div>);
+  const nf = commit.reasons.filter(r => r.code === 'session-not-fetched');
+  if (nf.length) out.push(<div key="nf" className="callout"><b>{nf.length === 1 ? 'A teammate’s session is not fetched yet' : `${nf.length} teammates’ sessions are not fetched yet`}</b>
+    <div className="small">This is the commit&apos;s record as it is on the remote. <code>wisdom team fetch</code> brings the sessions behind the branches you have.</div></div>);
   const rm = first('record-missing');
   if (rm) out.push(<div key="rm" className="callout bad"><b>Record missing {PLACE.on}</b><div className="small">{cap(rm.detail ?? commit.found.cause ?? 'its record is not here')}.</div></div>);
   const ng = first('no-guide');
@@ -188,11 +191,11 @@ function SessionBlock({ s, commit, self, summary, listing, onSelect }: { s: Comm
     <div className="sess">
       <header>
         <code>{short(s.id)}</code> <Avatar name={s.person} /> <span style={{ fontWeight: 500 }}>{summary?.title || s.id}</span><span className="spacer" />
-        <span className={`small ${s.present ? 'muted' : 't-bad'}`}>{s.present ? `${s.harness} · ${plural(summary?.turns ?? 0, 'turn')}` : `not ${PLACE.on}`}</span>
+        <span className={`small ${s.present || s.notFetched ? 'muted' : 't-bad'}`}>{s.present ? `${s.harness} · ${plural(summary?.turns ?? 0, 'turn')}` : s.notFetched ? 'not fetched' : `not ${PLACE.on}`}</span>
         <button className="pos" onClick={() => onSelect(`session:${s.key}`)}>In the panel ›</button>
       </header>
       {!s.present ? (
-        <div className="tline" style={{ cursor: 'default' }}><code></code><span className="req t-bad">The record says this commit came from {window || 'it'}; their text can&apos;t be read here.</span><span /></div>
+        <div className="tline" style={{ cursor: 'default' }}><code></code><span className={`req ${s.notFetched ? 'muted' : 't-bad'}`}>The record says this commit came from {window || 'it'}; {s.notFetched ? <>wisdom team fetch brings their text.</> : <>their text can&apos;t be read here.</>}</span><span /></div>
       ) : listing ? listing.turnList.map(t => {
         const here = t.cited.some(c => self.has(c)) || mine.has(t.turn);
         const other = t.cited.find(c => !self.has(c));

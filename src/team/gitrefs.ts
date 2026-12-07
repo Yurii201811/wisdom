@@ -213,7 +213,7 @@ export function patchId(cwd: string, commit: string): string | undefined {
  * it Wisdom is in local mode, and nothing is pushed, gated or checked. */
 export interface Policy {
   version: 1;
-  /** Names this repository's refs on the remote; made once by `wisdom team init`. */
+  /** Names this repository's refs on the remote; made once when team mode starts (wisdom connect). */
   repoId: string;
   /** The remote sessions and records go to. Default `origin`. */
   remote?: string;
@@ -233,7 +233,7 @@ export interface Policy {
    * finds the model in WISDOM_GUIDE_MODEL. `turns`, `timeoutSeconds` and `extra` are as in
    * wisdom.yaml. In team mode these come from this file only: a person's own wisdom.yaml guide
    * settings are ignored, so every teammate's guides are written the same way. A person still
-   * decides whether a model writes theirs (`wisdom guide model enable`; off by default). */
+   * decides whether a model writes theirs (`wisdom guide model on`; off by default). */
   guides?: { model?: string; command?: string; turns?: number; timeoutSeconds?: number; extra?: string };
 }
 

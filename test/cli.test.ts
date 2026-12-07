@@ -14,29 +14,25 @@ const run = (cwd: string, ...args: string[]) => spawnSync(process.execPath, [bin
 const temp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'wisdom-cli-')));
 const none = ['--claude-bin', 'wisdom-test-none', '--codex-bin', 'wisdom-test-none', '--pi-entry', 'wisdom-test-none'];
 
-test('a person reads plain sentences from init, status and stop, never JSON', () => {
+test('a person reads plain sentences from connect, status and stop, never JSON', () => {
   const project = temp();
   try {
-    const init = run(project, 'init', '--port', '0', ...none);
-    assert.equal(init.status, 0, init.stderr);
-    assert.equal(init.stdout, [
-      `Wisdom is set up in ${project}`,
+    const connect = run(project, 'connect', '--port', '0', ...none);
+    assert.equal(connect.status, 0, connect.stderr);
+    assert.equal(connect.stdout, [
+      `Setting up Wisdom in ${project}.`,
+      '',
+      'Start your agent here as you always do, with your own login:',
+      '  Claude Code  not installed. Run wisdom connect again after installing it.',
+      '  Codex        not installed. Run wisdom connect again after installing it.',
+      '  Pi           not installed. Run wisdom connect again after installing it.',
       'Settings: wisdom.yaml, every default shown and commented out.',
-      '',
-      'Start an agent:',
-      '  Claude Code  not installed. Run wisdom init again after installing it.',
-      '  Codex        not installed. Run wisdom init again after installing it.',
-      '  Pi           not installed. Run wisdom init again after installing it.',
-      '',
-      'Usage:     not started. Not started with this daemon.',
-      'Commits:   not started. Not started with this daemon.',
-      '',
-      'Each agent asks you to log in once for this project. Your global agent settings are not touched.',
-      'Keep .wisdom/ private: it holds your sessions and agent logins, unredacted. Git ignores it, but leave it out of zips and synced folders.',
+      'Keep .wisdom/ private: it holds your sessions, unredacted. Git ignores it, but leave it out of zips and synced folders.',
       '',
     ].join('\n'));
     assert.match(fs.readFileSync(path.join(project, '.gitignore'), 'utf8'), /\.wisdom\//);
-    assert.match(run(project, 'init', '--port', '0', ...none).stdout, /^Wisdom was already set up in .*\. Its hooks and skills are refreshed\.\n/);
+    assert.match(run(project, 'connect', '--port', '0', ...none).stdout, /^Wisdom is already set up in .*: its hooks and skills are refreshed\.\n/);
+    assert.match(run(project, 'init').stderr, /^wisdom init is now part of wisdom connect: .*team\.\n$/);
 
     const status = run(project, 'daemon', 'status').stdout;
     assert.match(status, /^Wisdom is running\.\n {2}Address {4}http:\/\/127\.0\.0\.1:\d+ \(PID \d+\)\n {2}Usage {6}not started\. Not started with this daemon\.\n {2}Commits {4}not started\. Not started with this daemon\.\n {2}Sessions {3}0\n$/);
@@ -61,7 +57,7 @@ test('the daemon starts from wisdom.yaml\'s port and leaves the dashboard out wh
   const project = temp();
   const first = 40000 + 2 * Math.floor(Math.random() * 5000);
   try {
-    assert.equal(run(project, 'init', '--port', '0', ...none).status, 0);
+    assert.equal(run(project, 'connect', '--port', '0', ...none).status, 0);
     run(project, 'daemon', 'stop');
     fs.writeFileSync(path.join(project, 'wisdom.yaml'), `version: 1\ndaemon:\n  port: ${first}\n  dashboard: false\n`);
     run(project, 'daemon', 'start');
@@ -75,20 +71,6 @@ test('the daemon starts from wisdom.yaml\'s port and leaves the dashboard out wh
     run(project, 'daemon', 'start', '--no-dashboard');
     assert(fs.existsSync(path.join(project, '.wisdom', 'daemon.json')), 'a typo never keeps the daemon from starting');
     assert.match(run(project, 'doctor').stdout, /Settings.*prot/);
-  } finally {
-    run(project, 'daemon', 'stop');
-    fs.rmSync(project, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
-  }
-});
-
-test('init sets up no harness wisdom.yaml turns off', () => {
-  const project = temp();
-  try {
-    fs.writeFileSync(path.join(project, 'wisdom.yaml'), 'version: 1\nharnesses:\n  claude: false\n  codex: false\n');
-    const init = run(project, 'init', '--port', '0', ...none);
-    assert.equal(init.status, 0, init.stderr);
-    assert.match(init.stdout, /\n {2}Claude Code {2}off in wisdom\.yaml, so not set up\.\n {2}Codex {8}off in wisdom\.yaml, so not set up\.\n {2}Pi {11}not installed\./);
-    assert(!fs.existsSync(path.join(project, '.wisdom', 'harnesses', 'claude-code')), 'nothing written for Claude Code');
   } finally {
     run(project, 'daemon', 'stop');
     fs.rmSync(project, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
@@ -157,6 +139,6 @@ test('a daemon.json left by an earlier run, whose port another project\'s daemon
 
 test('help is grouped by what a person wants to do', () => {
   const help = run(os.tmpdir(), '--help').stdout;
-  for (const heading of ['Set up', 'Run an agent', 'Read a session', 'Background service']) assert.match(help, new RegExp(`^${heading}$`, 'm'));
+  for (const heading of ['Set up', 'Hand work on', 'Read a session', 'Background service']) assert.match(help, new RegExp(`^${heading}$`, 'm'));
   assert.doesNotMatch(help, /CAPTURE|POSITION|harness/);
 });

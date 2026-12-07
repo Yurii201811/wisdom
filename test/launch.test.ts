@@ -55,12 +55,12 @@ test('track only points a harness at its home; Pi sessions cannot leave it', () 
     assert.throws(() => launchPi({ entry: 'pi.js', args: ['--session', outside], dataDir: data }), /by its ID/);
     launchPi({ entry: 'pi.js', args: [`--session=${path.join(piHome, 'sessions', 'mine.jsonl')}`], dataDir: data });
     // Any command that prints a version stands in for the claude binary.
-    const claude = launchClaudeCode({ command: process.execPath, args: [], dataDir: data, cliPath: 'cli.js' });
+    const claude = launchClaudeCode({ command: process.execPath, args: [], dataDir: data });
     assert.equal(claude.env?.CLAUDE_CONFIG_DIR, path.join(data, 'harnesses', 'claude-code', 'home'));
     assert(!claude.args.includes('--plugin-dir'));
-    // A prompt after the MCP config stays the prompt (a new handoff session starts with one).
-    const prompted = launchClaudeCode({ command: process.execPath, args: ['Continue the work'], dataDir: data, cliPath: 'cli.js' });
-    assert.match(prompted.args.at(-2)!, /^--mcp-config=\{/);
+    // No MCP tool: the skill teaches the reads, and a resume would not have it.
+    const prompted = launchClaudeCode({ command: process.execPath, args: ['Continue the work'], dataDir: data });
+    assert(!prompted.args.some(arg => arg.startsWith('--mcp-config')));
     assert.equal(prompted.args.at(-1), 'Continue the work');
   } finally { fs.rmSync(data, { recursive: true, force: true }); }
 });
@@ -282,7 +282,7 @@ test('resume finds a session only by its full ID', async () => {
       await assert.rejects(call(c, '/resolve', { session: partial }), /No recorded session has the ID/);
     }
     const glance = (await call(c, '/ledger', { capture: '01a1836b-aaaa', glance: true })).text;
-    assert.match(glance, /^resume with: wisdom resume 01a1836b-aaaa$/m);
+    assert.match(glance, /^resume with: codex resume 01a1836b-aaaa \(in .*\)$/m);
   } finally { await daemon.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });
 

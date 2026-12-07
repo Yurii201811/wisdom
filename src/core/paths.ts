@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-/** A project is a Wisdom project when it holds `.wisdom/wisdom.json`, written by `wisdom init`. */
+/** A project is a Wisdom project when it holds `.wisdom/wisdom.json`, written by `wisdom connect`. */
 export const marker = 'wisdom.json';
 
 /** The data folder of the project containing `start`, found like git finds `.git`. */
@@ -42,8 +42,8 @@ export function wisdomHomeData(harness: string, home: string | undefined): strin
 export function hookDataDir(harness: string, home: string | undefined, named: string | undefined): string {
   const data = wisdomHomeData(harness, home);
   if (data) return data;
-  if (!named) throw new Error('the hook names no Wisdom data folder; run wisdom init again');
-  if (!fs.existsSync(named)) throw new Error(`its Wisdom data folder ${named} no longer exists; if the project moved, run wisdom init there`);
+  if (!named) throw new Error('the hook names no Wisdom data folder; run wisdom connect again');
+  if (!fs.existsSync(named)) throw new Error(`its Wisdom data folder ${named} no longer exists; if the project moved, run wisdom connect there`);
   return named;
 }
 
@@ -91,6 +91,11 @@ export type Connected = Partial<Record<'claude-code' | 'codex' | 'pi', { since: 
 
 export function readConnected(dataDir: string): Connected {
   try { return JSON.parse(fs.readFileSync(connectedFile(dataDir), 'utf8')); } catch { return {}; }
+}
+
+/** Left by `wisdom disconnect`: no command puts Wisdom's git hooks back while it is there. */
+export function disconnectedFile(dataDir: string): string {
+  return path.join(dataDir, 'disconnected.json');
 }
 
 /** Events a hook could not deliver wait here, one file each, until the daemon reads them. */

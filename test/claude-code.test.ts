@@ -88,7 +88,7 @@ test('a Claude Code capture records hooks, patches, subagents and its transcript
 
     const read = async (request: object): Promise<string> => (await call(c, '/ledger', { capture: captureId, ...request })).text;
     const glance = await read({ glance: true });
-    assert.match(glance, /^resume with: wisdom resume cc-session$/m);
+    assert.match(glance, /^resume with: claude --resume cc-session \(in .*\)$/m);
     assert.match(glance, /^t1  in {8}Edit existing\.txt$/m);
     assert.match(glance, /^ {4}2 tool calls · 1 failed · changed existing\.txt, leftover\.txt$/m);
     assert.match(glance, /^ {4}subagent a1 \(Explore\) · 1 tool call · no changes$/m);

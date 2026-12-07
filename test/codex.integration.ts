@@ -17,7 +17,7 @@ test('installed Codex loads the Wisdom hooks from its home in the data folder an
     const hooks = result.data[0].hooks.filter((hook: any) => hook.command === settings.command);
     assert.equal(hooks.length, hookEvents.length);
     assert(hooks.every((hook: any) => hook.enabled && hook.trustStatus === 'untrusted'));
-    assert.throws(() => requireTrustedHooks(result, settings.command), /setup-hooks/);
+    assert.throws(() => requireTrustedHooks(result, settings.command), /--trust-all-hooks/);
   } finally {
     // The app-server process is terminated by inspectHooks; Windows releases its
     // handles asynchronously, so retry the cleanup instead of failing the check.

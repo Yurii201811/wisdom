@@ -8,7 +8,7 @@ import { gitText } from './gitrefs.js';
  * read layer imports, can check the files without loading everything a hook runs. */
 
 export const HOOKS = ['prepare-commit-msg', 'post-commit', 'post-rewrite', 'pre-push'] as const;
-/** The one hook `wisdom guide model enable` installs in a local-mode repository. */
+/** The one hook `wisdom guide model on` installs in a local-mode repository. */
 export const LOCAL_HOOKS = ['post-commit'] as const;
 export type HookName = typeof HOOKS[number];
 const MARK = '# wisdom team-mode hook';
@@ -70,7 +70,7 @@ export function hookLoss(names: readonly string[]): string {
   return lost.length < 2 ? lost.join('') : `${lost.slice(0, -1).join(', ')} and ${lost.at(-1)}`;
 }
 
-/** Wisdom's post-commit hook keeps each commit's record (team mode, or local `wisdom guide model enable`). */
+/** Wisdom's post-commit hook keeps each commit's record (team mode, or local `wisdom guide model on`). */
 export function postCommitInstalled(project: string): boolean {
   try { return ours(path.join(hooksDir(project), 'post-commit')); } catch { return false; }
 }
@@ -85,7 +85,7 @@ function script(name: string, dataDir: string, node = process.execPath, cli = bi
     ? 'input=$(cat)\nif [ -x "$0.pre-wisdom" ]; then printf \'%s\\n\' "$input" | "$0.pre-wisdom" "$@" || exit $?; fi\n'
     : 'if [ -x "$0.pre-wisdom" ]; then "$0.pre-wisdom" "$@" || exit $?; fi\n';
   const run = stdin ? `printf '%s\\n' "$input" | ${call} || true` : `${call} </dev/null || true`;
-  return `#!/bin/sh\n${MARK}: ${name}. Remove with: wisdom team hooks off (team mode) or wisdom guide model disable (local mode)\n${chain}${run}\nexit 0\n`;
+  return `#!/bin/sh\n${MARK}: ${name}. Remove with: wisdom disconnect (team mode) or wisdom guide model off (local mode)\n${chain}${run}\nexit 0\n`;
 }
 
 export function installHooks(project: string, dataDir: string, names: readonly HookName[] = HOOKS): { dir: string; chained: string[] } {

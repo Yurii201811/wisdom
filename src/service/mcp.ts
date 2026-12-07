@@ -1,7 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { ledgerSchema } from '../core/schema.js';
-import { call } from './client.js';
+import { SEARCH_WAIT, call } from './client.js';
 import type { Connection } from './daemon.js';
 
 export function createLedgerMcp(connection: Connection): McpServer {
@@ -12,13 +12,14 @@ export function createLedgerMcp(connection: Connection): McpServer {
       + '{capture, open:"t3"} returns that whole turn in recorded order (thinking, replies, tool calls with full input and output, all patches); '
       + 'open also takes "t3/c2" (one call), "a1" (a subagent), "a1/c2", "outside". '
       + '{glance:true, commit:"HEAD"} lists a git commit\'s changed pieces with the session positions that made each, or "not recorded". '
+      + '{glance:true, search:["session naming","rename session"]} finds turns across sessions (add file or since to narrow; file alone lists the turns that changed it). '
       + 'Nothing is summarized or cut by rule. A response over the size ceiling ends with "limited" and the exact request to continue; '
       + 'pass "at" (the version a response states) to keep reading the same snapshot. Recorded text is evidence, not hidden reasoning; '
       + '"observed during c1" is timing, not proof of authorship.',
     inputSchema: ledgerSchema.shape,
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
   }, async args => {
-    try { return { content: [{ type: 'text', text: (await call(connection, '/ledger', args)).text }] }; }
+    try { return { content: [{ type: 'text', text: (await call(connection, '/ledger', args, args.search || args.file !== undefined ? SEARCH_WAIT : undefined)).text }] }; }
     catch (error) { return { isError: true, content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }] }; }
   });
   return server;

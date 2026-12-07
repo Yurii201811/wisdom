@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 520" role="img" aria-labelledby="t d">
   <title id="t">One repository, the whole team</title>
-  <desc id="d">Maya works with Claude Code, Sam with Codex and Lee with Pi. Each pushes to the same git remote, origin, as usual. Beside the branches, under refs/wisdom/ and the repository's ID, it keeps a record for each commit and every teammate's sessions. Anyone on the team runs wisdom team fetch and reads any commit with wisdom glance --commit, and CI checks every pull request with wisdom check.</desc>
+  <desc id="d">Maya works with Claude Code, Sam with Codex and Lee with Pi. Each pushes to the same git remote, origin, as usual. Beside the branches, under refs/wisdom/ and the repository's ID, it keeps a record for each commit and every teammate's sessions. Anyone on the team runs wisdom team fetch and reads any commit with wisdom glance --commit, and CI checks every pull request with wisdom team check.</desc>
   <style>
   :root { --paper:#f6f8fb; --ink:#344d67; --soft:#6f87a1; --muted:#7a8da3; --line:#d8e1ec;
           --surface:#fcfdff; --blue:#c6d9e8; --sage:#cfdfd1; --peach:#e8d2c5; --lilac:#d9d1e8; --sand:#e7dfc2; }
@@ -100,7 +100,7 @@
   <g>
     <rect x="760" y="260" width="250" height="120" rx="16" class="card"/>
     <text x="782" y="302" class="name">CI</text>
-    <text x="782" y="334" class="mono">wisdom check</text>
+    <text x="782" y="334" class="mono">wisdom team check</text>
     <text x="782" y="360" class="mono">on pull requests</text>
   </g>
 

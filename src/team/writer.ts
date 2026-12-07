@@ -25,7 +25,7 @@ import type { SessionStore } from '../storage/store.js';
  *
  * A team's own writer (guides.command in wisdom-team.yaml) reads a prompt on stdin with the
  * steps already opened, and may not use tools. Unless a person enabled the model
- * (`wisdom guide model enable`), Wisdom writes a plain guide from the record, with no model at all.
+ * (`wisdom guide model on`), Wisdom writes a plain guide from the record, with no model at all.
  *
  * A guide points to turns, never to single calls. Opening whole turns is what costs a model most,
  * so it is told to glance first and open single calls.
