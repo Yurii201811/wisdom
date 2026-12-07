@@ -220,7 +220,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
       # Pinned: npm's latest may be an older Wisdom without relink. Update it with the team's.
-      - run: npm install -g @oqura/wisdom@${wisdomVersion()}
+      - run: npm install -g @wisdomlayer/wisdom@${wisdomVersion()}
       - run: wisdom team relink --range "\${{ github.event.before }}..\${{ github.sha }}"
         env:
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}

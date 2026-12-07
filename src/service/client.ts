@@ -122,7 +122,7 @@ export async function ensureDaemon(dataDir: string, port?: number, dashboard = t
     if (running < CAPTURE_API) throw new Error(`The running Wisdom daemon (PID ${existing.connection.pid}) is from an older build. `
       + 'Stop it with `wisdom daemon stop` (any active recording becomes interrupted), then retry.');
     if (running !== CAPTURE_API) throw new Error(`This wisdom command (${fileURLToPath(new URL('../cli.js', import.meta.url))}) is older than the running daemon `
-      + `(PID ${existing.connection.pid}). Use the copy that started the daemon, or update this one: npm install -g @oqura/wisdom@latest`);
+      + `(PID ${existing.connection.pid}). Use the copy that started the daemon, or update this one: npm install -g @wisdomlayer/wisdom@latest`);
     return existing.connection;
   }
   fs.mkdirSync(dataDir, { recursive: true });

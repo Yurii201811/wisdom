@@ -8,7 +8,7 @@
 ## Install
 
 ```sh
-npm install -g @oqura/wisdom
+npm install -g @wisdomlayer/wisdom
 ```
 
 Install it globally, not through `npx`. Each project's hooks store the path to the installed copy, and an `npx` copy lives in a cache folder that can disappear.
@@ -41,9 +41,22 @@ Run it inside a project, or pass `--cwd`. It reports the background service, Usa
 
 ```sh
 wisdom daemon stop                  # in each project
-npm install -g @oqura/wisdom@latest
+npm install -g @wisdomlayer/wisdom@latest
 wisdom doctor
 ```
+
+## Upgrading from @oqura/wisdom
+
+Until 0.6.2 Wisdom was published as `@oqura/wisdom`; from 0.7.0 it is `@wisdomlayer/wisdom`. Both install the command `wisdom`, so remove the old package first, then connect each project again, which points its hooks at the new copy:
+
+```sh
+wisdom daemon stop                  # in each project
+npm uninstall -g @oqura/wisdom
+npm install -g @wisdomlayer/wisdom
+wisdom connect                      # in each project
+```
+
+Nothing is lost in between: an event a hook cannot deliver waits in `.wisdom/spool/` and is recorded when Wisdom runs again. `wisdom doctor` names any hook still pointing at the old copy. In CI, the reusable workflow installs `@oqura/wisdom` for a pinned 0.6.x and `@wisdomlayer/wisdom` otherwise.
 
 ## When hooks stop working
 
@@ -74,7 +87,7 @@ Run this **before** removing the package:
 
 ```sh
 wisdom uninstall
-npm uninstall -g @oqura/wisdom
+npm uninstall -g @wisdomlayer/wisdom
 ```
 
 `wisdom uninstall` goes through every project on this machine where Wisdom has a data folder. In each one it stops the background service and disconnects, the same as `wisdom disconnect`: Wisdom's hooks and reading skill come out of the project's agent settings, and in a team repo its git hooks and the two `team sync` lines in `.git/config` come out too. Then it asks once whether to delete the recordings too. **Keep** is recommended, and is the answer when no one is at a terminal. Deleting removes each project's `.wisdom/` folder and your `wisdom.yaml`, for good, including any session you have not pushed to a team. Kept projects stay on the list, so running `wisdom uninstall` again later can still delete them.

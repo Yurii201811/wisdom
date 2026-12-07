@@ -71,7 +71,7 @@ export async function uninstall(io: SetupIO, here?: string): Promise<number> {
   }
   if (!present.length) {
     io.say('No project on this machine has Wisdom set up.');
-    io.say('Last step: npm uninstall -g @oqura/wisdom');
+    io.say('Last step: npm uninstall -g @wisdomlayer/wisdom');
     return 0;
   }
   let failed = 0;
@@ -93,6 +93,6 @@ export async function uninstall(io: SetupIO, here?: string): Promise<number> {
   } else {
     io.say(`Recordings kept${remove === undefined ? ' (no one to ask: run wisdom uninstall at a terminal to delete them)' : ''}: ${present.length === 1 ? 'the project stays' : 'the projects stay'} on the list, so wisdom uninstall can still delete them.`);
   }
-  io.say(failed ? 'Not everything was undone: see above, then run wisdom uninstall again.' : 'Last step: npm uninstall -g @oqura/wisdom');
+  io.say(failed ? 'Not everything was undone: see above, then run wisdom uninstall again.' : 'Last step: npm uninstall -g @wisdomlayer/wisdom');
   return failed ? 1 : 0;
 }

@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/@oqura/wisdom"><img src="https://img.shields.io/badge/npm-%40oqura%2Fwisdom-CB3837?logo=npm" alt="npm: @oqura/wisdom"></a>
+  <a href="https://www.npmjs.com/package/@wisdomlayer/wisdom"><img src="https://img.shields.io/badge/npm-%40wisdomlayer%2Fwisdom-CB3837?logo=npm" alt="npm: @wisdomlayer/wisdom"></a>
   <a href="https://wisdomlayer.github.io/wisdom-docs/"><img src="https://img.shields.io/badge/docs-wisdom--docs-0891b2" alt="Docs: wisdom-docs"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue.svg" alt="License: Apache 2.0"></a>
   <img src="https://img.shields.io/badge/node-%3E%3D24-green.svg" alt="Node 24+">
@@ -37,7 +37,7 @@ The agent's own hooks send each event to a small daemon on your machine. The dae
 **Step 1:** Install
 
 ```sh
-npm install -g @oqura/wisdom
+npm install -g @wisdomlayer/wisdom
 ```
 
 **Step 2:** Connect a project

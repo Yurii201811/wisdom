@@ -34,7 +34,7 @@ step by step: what to do, how to see the result, and what you should see.
 - A **private** repository on your git host. Sessions are pushed to it, so never use a public one.
 - Two clones with different git names and emails: one plays you, the other a teammate.
 - In each clone: `wisdom connect`, with Claude Code, Codex and Pi installed and logged in.
-- Install your build the way users do: `npm pack`, then `npm install -g ./oqura-wisdom-<version>.tgz`.
+- Install your build the way users do: `npm pack`, then `npm install -g ./wisdomlayer-wisdom-<version>.tgz`.
 - A model guide costs about $0.001 to $0.01. A full run costs well under a dollar.
 
 ## The checklist

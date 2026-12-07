@@ -69,7 +69,7 @@ test('uninstall stops and disconnects every listed project, keeps recordings unl
     assert.match(text, /gone: no Wisdom data folder there any more \(moved or deleted\), skipped\./);
     assert.match(text, /a: service not running\.\n  Wisdom is disconnected from .*a: .*\(Claude Code\)/);
     assert.match(text, /Recordings kept \(no one to ask: run wisdom uninstall at a terminal to delete them\)/);
-    assert.match(text, /Last step: npm uninstall -g @oqura\/wisdom$/);
+    assert.match(text, /Last step: npm uninstall -g @wisdomlayer\/wisdom$/);
     assert.equal(hookState(a.data, 'claude-code', 'project'), 'none', 'the hook is out');
     assert.ok(!fs.existsSync(path.join(a.dir, '.claude', 'skills', 'wisdom-ledger')), 'the skill is out');
     assert.ok(fs.existsSync(a.data) && fs.existsSync(b.data), 'recordings kept');
@@ -91,7 +91,7 @@ test('uninstall stops and disconnects every listed project, keeps recordings unl
 
     said = [];
     assert.equal(await uninstall({ say: line => said.push(line), ask: answering(true) }), 0);
-    assert.deepEqual(said, ['No project on this machine has Wisdom set up.', 'Last step: npm uninstall -g @oqura/wisdom']);
+    assert.deepEqual(said, ['No project on this machine has Wisdom set up.', 'Last step: npm uninstall -g @wisdomlayer/wisdom']);
   } finally { m.done(); }
 });
 

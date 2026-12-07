@@ -63,13 +63,13 @@ To try the package as a user would:
 
 ```sh
 npm pack
-npm install -g ./oqura-wisdom-<version>.tgz
+npm install -g ./wisdomlayer-wisdom-<version>.tgz
 wisdom doctor
 ```
 
 `npm pack` runs `prepack`, which builds the code, the dashboard and Commits, so `npm run dashboard:install` and `npm run commits:install` must have run first.
 
-To publish, you need to be a member of the `oqura` organization on npm:
+To publish, you need to be a member of the `wisdomlayer` organization on npm:
 
 ```sh
 npm publish

@@ -46,7 +46,7 @@ Hooks store the full path of the installed copy, so install globally, never thro
 ```sh
 wisdom daemon stop            # in every test clone, so no file is in use
 npm pack                      # in your Wisdom checkout
-npm install -g ./oqura-wisdom-<version>.tgz
+npm install -g ./wisdomlayer-wisdom-<version>.tgz
 wisdom --version              # your version, from the global install path
 ```
 

@@ -36,7 +36,7 @@ on:
         type: string
         default: ''
       wisdom-version:
-        description: The @oqura/wisdom version to run.
+        description: The Wisdom version to run (@wisdomlayer/wisdom; before 0.7.0, @oqura/wisdom).
         type: string
         default: latest
     secrets:
@@ -55,7 +55,11 @@ jobs:
         with: { fetch-depth: 0 }
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
-      - run: npm install -g "@oqura/wisdom@${{ inputs.wisdom-version }}"
+      # Wisdom before 0.7.0 is @oqura/wisdom; 0.7.0 on, and latest, @wisdomlayer/wisdom.
+      - run: |
+          case "$WISDOM_VERSION" in 0.[0-6] | 0.[0-6].*) package=@oqura/wisdom ;; *) package=@wisdomlayer/wisdom ;; esac
+          npm install -g "$package@$WISDOM_VERSION"
+        env: { WISDOM_VERSION: "${{ inputs.wisdom-version }}" }
       # `wisdom team check` since 0.7.0; the earlier name works in every version, so a team that pins one still runs.
       - run: wisdom check --range "origin/${{ github.base_ref }}..HEAD"
         env:
@@ -72,7 +76,11 @@ jobs:
         with: { fetch-depth: 0 }
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
-      - run: npm install -g "@oqura/wisdom@${{ inputs.wisdom-version }}"
+      # Wisdom before 0.7.0 is @oqura/wisdom; 0.7.0 on, and latest, @wisdomlayer/wisdom.
+      - run: |
+          case "$WISDOM_VERSION" in 0.[0-6] | 0.[0-6].*) package=@oqura/wisdom ;; *) package=@wisdomlayer/wisdom ;; esac
+          npm install -g "$package@$WISDOM_VERSION"
+        env: { WISDOM_VERSION: "${{ inputs.wisdom-version }}" }
       - run: wisdom team relink --range "${{ github.event.before }}..${{ github.sha }}"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -100,7 +108,11 @@ jobs:
         with: { fetch-depth: 0 }
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
-      - run: npm install -g "@oqura/wisdom@${{ inputs.wisdom-version }}"
+      # Wisdom before 0.7.0 is @oqura/wisdom; 0.7.0 on, and latest, @wisdomlayer/wisdom.
+      - run: |
+          case "$WISDOM_VERSION" in 0.[0-6] | 0.[0-6].*) package=@oqura/wisdom ;; *) package=@wisdomlayer/wisdom ;; esac
+          npm install -g "$package@$WISDOM_VERSION"
+        env: { WISDOM_VERSION: "${{ inputs.wisdom-version }}" }
       # The last build's data and imported sessions: unchanged sessions' turns are copied, not rebuilt.
       - uses: actions/cache@v4
         with:

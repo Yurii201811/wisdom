@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Wisdom records a running coding-agent session (Pi, Claude Code, or Codex, via per-harness adapters -> local daemon -> SQLite) and lets agents read it through the CLI (taught by a skill `wisdom connect` copies beside each harness's settings) or one optional read-only MCP tool (`ledger`), with two moves: `glance` and `open`. It does not orchestrate agents or generate model-written summaries. It ships on npm as `@oqura/wisdom`. [docs/usage.md](docs/usage.md) and [docs/limitations.md](docs/limitations.md) are detailed and accurate about behavior and limits; [docs/design/](docs/design/) describes *future* review architecture, not what is implemented.
+Wisdom records a running coding-agent session (Pi, Claude Code, or Codex, via per-harness adapters -> local daemon -> SQLite) and lets agents read it through the CLI (taught by a skill `wisdom connect` copies beside each harness's settings) or one optional read-only MCP tool (`ledger`), with two moves: `glance` and `open`. It does not orchestrate agents or generate model-written summaries. It ships on npm as `@wisdomlayer/wisdom`. [docs/usage.md](docs/usage.md) and [docs/limitations.md](docs/limitations.md) are detailed and accurate about behavior and limits; [docs/design/](docs/design/) describes *future* review architecture, not what is implemented.
 
 ## Commands
 
