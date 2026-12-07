@@ -27,6 +27,8 @@ import { agentsToRecord, atTerminal, chooseTeam, markDisconnected, offerSync, te
 import { modelOn, setModel } from './team/guides.js';
 import { problemSummary, writtenBy } from './team/plain.js';
 import { serveMcp } from './service/mcp.js';
+import { paintFor, paintHelp } from './core/style.js';
+import { welcome } from './setup/welcome.js';
 import { findDataDir, marker, movedFrom } from './core/paths.js';
 import { rememberProject } from './core/projects.js';
 import { deleteRecordings, disconnectProject, stopService, uninstall } from './setup/uninstall.js';
@@ -164,7 +166,13 @@ async function main(): Promise<void> {
     } });
   const [command, first] = positionals;
   if (values.version) { console.log(wisdomVersion()); return; }
-  if (!command || values.help) { console.log(help); return; }
+  if (values.help) { console.log(paintHelp(help, paintFor())); return; }
+  // A person at a terminal typing wisdom alone: where this project stands, and what to run next.
+  if (!command) {
+    const start = path.resolve(values.cwd ?? process.cwd()), explicit = values.data ?? process.env.WISDOM_DATA_DIR;
+    console.log(await welcome(start, explicit ? path.resolve(explicit) : findDataDir(start), paintFor()));
+    return;
+  }
   // Run by Wisdom's own git hooks; never fails, so a hook never fails git.
   if (command === 'githook') { if (first && values.data) runGitHook(first, positionals.slice(2), path.resolve(values.data)); return; }
   // Started by `wisdom ask`, in a process of its own: runs one background harness.
@@ -299,7 +307,7 @@ async function main(): Promise<void> {
     // --json: for Usage's health strip, which the daemon fills by running this.
     if (values.json) console.log(JSON.stringify({ version: wisdomVersion(), project: path.dirname(dataDir),
       checks: checks.map(({ level, name, detail, fix }) => ({ level, name, detail, fix })) }));
-    else console.log(formatChecks(path.dirname(dataDir), checks));
+    else console.log(formatChecks(path.dirname(dataDir), checks, paintFor()));
     if (checks.some(check => check.level === 'problem')) process.exitCode = 1;
     return;
   }

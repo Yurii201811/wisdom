@@ -4,6 +4,7 @@
 
 | Command | What it does |
 | --- | --- |
+| `wisdom` | A short welcome: where this project stands (connected agents, recording, team mode) and what to run next. It changes nothing. `wisdom --help` lists every command. |
 | `wisdom connect` | Set Wisdom up in this project (see [setting up](#setting-up)): every installed agent, plain `claude`, `codex` and `pi` started here, records, with your own login: Wisdom's hook and reading skill in the project's own settings, kept out of git. Running it again asks again, with your current choices as the defaults, picks up an agent installed since, and repairs everything. See [how recording works](#how-recording-works). |
 | `wisdom disconnect` | Take out exactly what `connect` added, and in a team repo Wisdom's git hooks too, which no command then puts back until you connect again. Recordings are kept; `--delete` then deletes this project's, after a yes. |
 | `wisdom uninstall` | Undo Wisdom in every project on this machine: stop its service, disconnect, and after a yes delete recordings. Run it before `npm uninstall -g @oqura/wisdom`. See [uninstall](installation.md#uninstall). |
@@ -343,6 +344,10 @@ wisdom.yaml                    # Your settings for this project (see Settings); 
 SQLite is authoritative, and native harness JSONL remains source evidence. Live hook payloads and native records can overlap: one records what the adapter observed, the other preserves what the harness persisted. See [architecture](architecture.md).
 
 To exclude files from observation, add `.wisdomignore` to the project: relative files and directory prefixes, one per line, with `#` comments. It has no glob or negation syntax.
+
+## Colour
+
+`wisdom`, `wisdom --help` and `wisdom doctor` are coloured in a terminal, and plain when their output goes to a pipe, a file or an agent. `NO_COLOR=1` turns colour off, `FORCE_COLOR=1` on. What `glance` and `open` print, and the MCP tool, is never coloured: agents read it.
 
 ## Privacy
 

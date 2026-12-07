@@ -12,6 +12,7 @@ import { hookState } from '../src/harnesses/launch.js';
 import { connectClaudeCode, installClaudeCode } from '../src/harnesses/claude-code/launch.js';
 import { connectPi } from '../src/harnesses/pi/launch.js';
 import { marker, spoolDir } from '../src/core/paths.js';
+import { welcome } from '../src/setup/welcome.js';
 
 const bin = fileURLToPath(new URL('../src/bin.js', import.meta.url));
 const absent = { claude: 'wisdom-test-no-such-harness', codex: 'wisdom-test-no-such-harness', pi: () => undefined };
@@ -172,4 +173,48 @@ test('outside a project, doctor says to run init', () => {
     assert.equal(run.status, 1);
     assert.match(run.stderr, /is not inside a Wisdom project\. Run: wisdom connect/);
   } finally { fs.rmSync(empty, { recursive: true, force: true }); }
+});
+
+test('wisdom alone welcomes: where the project stands and what to run next, changing nothing', async () => {
+  const { root, data } = project();
+  const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'wisdom-empty-'));
+  try {
+    const outside = await welcome(empty, undefined);
+    assert.match(outside, /██╗    ██╗██╗███████╗/);
+    assert.match(outside, /Your agents can forget\. Wisdom remembers\.  v\d+\.\d+\.\d+/);
+    // Too narrow for the banner: the one-line mark.
+    const narrow = await welcome(empty, undefined, undefined, 40);
+    assert.match(narrow, /◆ wisdom\n/);
+    assert.doesNotMatch(narrow, /██/);
+    assert.match(outside, /Not set up here\. Run: wisdom connect/);
+    assert.match(await welcome(root, data), /This project\s+not connected · Run: wisdom connect/);
+    connectClaudeCode(data);
+    const here = await welcome(root, data);
+    assert.match(here, /This project\s+connected · claude\n/);
+    assert.match(here, /Recording\s+stopped · starts with your next agent/);
+    assert.doesNotMatch(here, /Team mode/);
+    assert.match(here, /wisdom glance\s+your sessions, newest first/);
+    assert(!fs.existsSync(path.join(data, 'daemon.json')), 'the welcome started no daemon');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(empty, { recursive: true, force: true });
+  }
+});
+
+test('colour only at a terminal: piped output is plain, NO_COLOR keeps it plain, FORCE_COLOR colours it', () => {
+  const { root } = project();
+  try {
+    const run = (env: Record<string, string>, ...args: string[]) => {
+      const base = { ...process.env };
+      delete base.NO_COLOR; delete base.FORCE_COLOR; delete base.NODE_DISABLE_COLORS;
+      return spawnSync(process.execPath, [bin, ...args, '--cwd', root], { encoding: 'utf8', env: { ...base, ...env } }).stdout;
+    };
+    // Colour codes start with ESC [. Nothing here changes the ledger (glance, open), which is never coloured.
+    const escape = /\x1b\[/;
+    for (const args of [[], ['--help'], ['doctor']]) {
+      assert.doesNotMatch(run({}, ...args), escape, `${args.join(' ') || 'wisdom'} piped`);
+      assert.doesNotMatch(run({ NO_COLOR: '1' }, ...args), escape);
+      assert.match(run({ FORCE_COLOR: '1' }, ...args), escape, `${args.join(' ') || 'wisdom'} forced`);
+    }
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

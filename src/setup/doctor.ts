@@ -10,6 +10,7 @@ import { hookEvents, inspectHooks, requireTrustedHooks } from '../harnesses/code
 import { piCommand } from '../harnesses/pi/launch.js';
 import { gitText, oldPolicyNote, POLICY_FILE, policyCommands, readPolicy, trusted, type Policy } from '../team/gitrefs.js';
 import { hookLoss, hookStates } from '../team/hookfiles.js';
+import { plain, type Paint } from '../core/style.js';
 
 export type Level = 'ok' | 'note' | 'problem';
 export interface Check { level: Level; name: string; detail: string; fix?: string }
@@ -197,13 +198,14 @@ function countFiles(folder: string): number {
 }
 
 /** Plain text, one line per check, with the command that fixes it underneath. */
-export function formatChecks(project: string, checks: Check[]): string {
-  const lines = [`Wisdom ${wisdomVersion()} · Node ${process.versions.node}`, `Project ${project}`, ''];
+export function formatChecks(project: string, checks: Check[], paint: Paint = plain): string {
+  const lines = [`${paint(['bold', 'cyan'], `Wisdom ${wisdomVersion()}`)} · Node ${process.versions.node}`, `Project ${project}`, ''];
+  const colour = { ok: 'green', note: 'yellow', problem: 'red' } as const;
   for (const check of checks) {
-    lines.push(`${check.level.padEnd(8)} ${check.name.padEnd(12)} ${check.detail}`);
-    if (check.fix) lines.push(`${' '.repeat(22)}fix: ${check.fix}`);
+    lines.push(`${paint(colour[check.level], check.level.padEnd(8))} ${paint('bold', check.name.padEnd(12))} ${check.detail}`);
+    if (check.fix) lines.push(`${' '.repeat(22)}${paint('dim', 'fix:')} ${paint('bold', check.fix)}`);
   }
   const problems = checks.filter(check => check.level === 'problem').length;
-  lines.push('', problems ? `${problems} problem${problems === 1 ? '' : 's'} found.` : 'No problems found.');
+  lines.push('', problems ? paint('red', `${problems} problem${problems === 1 ? '' : 's'} found.`) : paint('green', 'No problems found.'));
   return lines.join('\n');
 }
