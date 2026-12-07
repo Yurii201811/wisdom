@@ -57,13 +57,15 @@ export function SessionItem({ s, open, opening, here, manifest }: { s: SessionSu
     <details className="sp" open={open} onToggle={e => setShown((e.target as HTMLDetailsElement).open)}>
       <summary><span className={`bar ${missing ? 'held' : ''}`} />
         <span className="sp-title"><b>{s.title || s.id}</b><span className="sp-meta"><code>{short(s.id)}</code><span>{s.person}</span><span>{plural(s.turns, 'turn')}</span>
-          {missing && <span className="t-bad">missing</span>}</span></span>
+          {missing && (s.notFetched ? <span className="muted">not fetched</span> : <span className="t-bad">missing</span>)}</span></span>
         <span className="sp-meta tags">{s.commits.map(sha => <span key={sha} className={`tag ${isHere(sha) ? 'this' : ''}`}>{short(sha)}</span>)}
           {!s.commits.length && <span className="tag none">no commit</span>}</span>
       </summary>
       <div>
         <div className="sp-facts">{s.person} · {s.harness}{recorder && <> · recorder <code>{recorder}</code></>} · session <code>{s.id}</code>
-          {missing && <div className="t-bad">Not {PLACE.on}: a record names this session, but this build does not have it. Its turns can&apos;t be read here.</div>}</div>
+          {missing && (s.notFetched
+            ? <div className="muted">A teammate&apos;s session, not fetched here yet: the record is as it is on the remote. <code>wisdom team fetch</code> brings the sessions behind the branches you have.</div>
+            : <div className="t-bad">Not {PLACE.on}: a record names this session, but this build does not have it. Its turns can&apos;t be read here.</div>)}</div>
         {!missing && shown && (listing ? listing.turnList.map(t => {
           const cited = t.cited.length > 0 && (!here || t.cited.some(isHere));
           const picked = opening?.from !== undefined && t.turn >= opening.from && t.turn <= opening.to!;

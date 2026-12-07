@@ -10,8 +10,8 @@ import { startDaemon } from '../src/service/daemon.js';
 import { diagnose } from '../src/setup/doctor.js';
 import { HOOKS, hookStates, installHooks, removeHooks } from '../src/team/githooks.js';
 import { readPolicy, recordRef, refExists, writePolicy } from '../src/team/gitrefs.js';
-import { remindHooks } from '../src/team/reminder.js';
-import { marker } from '../src/core/paths.js';
+import { repairHooks } from '../src/team/hookrepair.js';
+import { disconnectedFile, marker } from '../src/core/paths.js';
 import { observeSession, openSession } from './session.js';
 
 // Issues #10 and #13: a team project whose git hooks are missing or not working here.
@@ -36,13 +36,6 @@ const temp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'wisdom
 const stateOf = (me: { dir: string; data: string }, name: string) => hookStates(me.dir, me.data).find(hook => hook.name === name)!.state;
 const doctor = async (data: string) => (await diagnose(data, absent)).find(check => check.name === 'Git hooks');
 
-/** A terminal that answers `answer` and keeps what it was shown. */
-function terminal(answer: boolean, me: { dir: string; data: string }) {
-  const said: string[] = [], asked: string[] = [];
-  return { said, asked, io: (now?: number) => ({ now, say: (line: string) => { said.push(line); }, ask: async (question: string) => { asked.push(question); return answer; },
-    install: () => { installHooks(me.dir, me.data); } }) };
-}
-
 test('doctor names each missing hook and what it costs, and is quiet in local mode', { skip: !hasGit }, async () => {
   const root = temp();
   try {
@@ -51,7 +44,7 @@ test('doctor names each missing hook and what it costs, and is quiet in local mo
     writePolicy(me.dir);
     const none = await doctor(me.data);
     assert.equal(none?.level, 'problem');
-    assert.equal(none?.fix, 'wisdom team hooks on');
+    assert.equal(none?.fix, 'wisdom connect');
     for (const name of HOOKS) assert.match(none!.detail, new RegExp(name));
     installHooks(me.dir, me.data);
     assert.equal((await doctor(me.data))?.level, 'ok');
@@ -105,64 +98,62 @@ test('a hook that is there but cannot do its work counts as broken; one that wor
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('the question comes once a day, a no is never remembered, and a yes sets the hooks up', { skip: !hasGit }, async () => {
+test('in a team project, missing hooks are put back and said in one line; never in local mode or after disconnect', { skip: !hasGit }, () => {
   const root = temp();
   try {
     const me = person(root, 'me');
-    const start = Date.parse('2026-12-03T10:00:00Z'), hour = 3_600_000;
-    const no = terminal(false, me);
-    await remindHooks(me.dir, me.data, no.io(start));
-    assert.deepEqual([no.said, no.asked], [[], []], 'local mode: nothing');
+    assert.equal(repairHooks(me.dir, me.data), undefined, 'local mode: nothing');
+    assert.ok(hookStates(me.dir, me.data).every(hook => hook.state === 'missing'), 'local mode: no hooks written');
 
     writePolicy(me.dir);
-    await remindHooks(me.dir, me.data, no.io(start));
-    assert.equal(no.asked.length, 1);
-    assert.match(no.asked[0], /Anyone who can read this repository can read them/);
-    assert.match(no.said.join('\n'), /not sent to the team/);
-    const before = no.said.length;
-    await remindHooks(me.dir, me.data, no.io(start + 23 * hour));
-    assert.equal(no.asked.length, 1, 'not again the same day');
-    assert.equal(no.said.length, before + 1, 'one line instead');
-    assert.match(no.said.at(-1)!, /Fix: wisdom team hooks on$/);
-    await remindHooks(me.dir, me.data, no.io(start + 25 * hour));
-    assert.equal(no.asked.length, 2, 'asked again the next day');
-    await remindHooks(me.dir, me.data, no.io(start));
-    assert.equal(no.asked.length, 3, 'a clock set back does not silence it');
-    assert.ok(hookStates(me.dir, me.data).every(hook => hook.state === 'missing'), 'a no changes nothing');
-
-    const yes = terminal(true, me);
-    await remindHooks(me.dir, me.data, yes.io(start + 50 * hour));
+    assert.match(repairHooks(me.dir, me.data)!, /^Wisdom's git hooks were missing or out of date here \(prepare-commit-msg, post-commit, post-rewrite, pre-push\), so they are set up again in .*: this is a team project \(wisdom-team\.yaml\)\.$/);
     assert.ok(hookStates(me.dir, me.data).every(hook => hook.state === 'ok'));
-    await remindHooks(me.dir, me.data, yes.io(start + 100 * hour));
-    assert.equal(yes.asked.length, 1, 'nothing to ask once they work');
+    assert.equal(repairHooks(me.dir, me.data), undefined, 'nothing to say once they work');
 
-    // Only post-rewrite missing (an upgrade): nothing new would be sent, so it does not say so.
+    // Only post-rewrite missing (an upgrade): that one is named.
     fs.rmSync(path.join(me.dir, '.git', 'hooks', 'post-rewrite'));
-    await remindHooks(me.dir, me.data, yes.io(start + 150 * hour));
-    assert.doesNotMatch(yes.asked[1], /Anyone who can read/);
+    assert.match(repairHooks(me.dir, me.data)!, /\(post-rewrite\)/);
     assert.equal(stateOf(me, 'post-rewrite'), 'ok');
+
+    // Disconnected on purpose: left out.
+    removeHooks(me.dir);
+    fs.writeFileSync(disconnectedFile(me.data), '{}');
+    assert.equal(repairHooks(me.dir, me.data), undefined);
+    assert.ok(hookStates(me.dir, me.data).every(hook => hook.state === 'missing'));
+    fs.rmSync(disconnectedFile(me.data));
 
     // A team file nobody can read never stops a command.
     fs.writeFileSync(path.join(me.dir, 'wisdom-team.yaml'), 'version: [');
-    await remindHooks(me.dir, me.data, yes.io(start + 200 * hour));
-    assert.equal(yes.asked.length, 2);
+    assert.equal(repairHooks(me.dir, me.data), undefined);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('with no terminal, commands neither ask nor remind', { skip: !hasGit }, () => {
+test('any command puts the hooks back, team hooks is gone, disconnect takes them out and keeps them out, connect brings them back', { skip: !hasGit }, () => {
   const root = temp();
   try {
     const me = person(root, 'me');
     writePolicy(me.dir);
     const env = { ...process.env }; for (const key of ['WISDOM_SESSION', 'CLAUDECODE', 'CODEX_THREAD_ID', 'CI', 'WISDOM_DATA_DIR']) delete env[key];
     const run = (...args: string[]) => spawnSync(process.execPath, [bin, ...args, '--cwd', me.dir], { encoding: 'utf8', env, windowsHide: true });
-    const usage = run('usage');
-    assert.match(usage.stderr, /not running/, 'the command itself ran');
-    assert.doesNotMatch(usage.stdout + usage.stderr, /team project|Set them up/);
-    assert.equal(fs.existsSync(path.join(me.data, 'hooks-asked.json')), false);
-    run('team', 'hooks', 'on');
-    assert.match(run('team', 'hooks', 'off').stdout, /asks once a day/);
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    // A command that starts no daemon: it only says how it is used.
+    const usage = run('guide');
+    assert.match(usage.stderr, /Use: wisdom guide/, 'the command itself ran');
+    assert.match(usage.stderr, /set up again/);
+    assert.ok(hookStates(me.dir, me.data).every(hook => hook.state === 'ok'));
+    assert.match(run('team', 'hooks', 'off').stderr, /wisdom team hooks is gone/);
+    assert.ok(hookStates(me.dir, me.data).every(hook => hook.state === 'ok'), 'still on');
+
+    assert.match(run('disconnect').stdout, /Wisdom's git hooks are removed \(prepare-commit-msg, post-commit, post-rewrite, pre-push\)/);
+    assert.ok(hookStates(me.dir, me.data).every(hook => hook.state === 'missing'));
+    assert.doesNotMatch(run('guide').stderr, /set up again/);
+    assert.ok(hookStates(me.dir, me.data).every(hook => hook.state === 'missing'), 'kept out after disconnect');
+
+    const none = ['--claude-bin', 'wisdom-test-none', '--codex-bin', 'wisdom-test-none', '--pi-entry', 'wisdom-test-none', '--port', '0'];
+    const connected = run('connect', ...none);
+    assert.equal(connected.status, 0, connected.stderr);
+    assert.match(connected.stdout, /This repo is in team mode/);
+    assert.ok(hookStates(me.dir, me.data).every(hook => hook.state === 'ok'));
+  } finally { spawnSync(process.execPath, [bin, 'daemon', 'stop', '--cwd', path.join(root, 'me')], { windowsHide: true }); fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 test('a team file that came with a pull: doctor says so, and once the hooks are in, the next push sends the commits made before', { skip: !hasGit }, async () => {
@@ -194,8 +185,7 @@ test('a team file that came with a pull: doctor says so, and once the hooks are 
     assert.equal(remote(), '', 'the bug: nothing reached the team');
     assert.match((await doctor(bob.data))!.detail, /pre-push missing/);
 
-    const yes = terminal(true, bob);
-    await remindHooks(bob.dir, bob.data, yes.io());
+    assert.match(repairHooks(bob.dir, bob.data)!, /set up again/);
     assert.equal((await doctor(bob.data))?.level, 'ok');
     fs.writeFileSync(path.join(bob.dir, 'b.ts'), 'three\n');
     bob.git('add', '-A'); bob.git('commit', '-q', '-m', 'by hand'); bob.git('push', '-q', 'origin', 'main');

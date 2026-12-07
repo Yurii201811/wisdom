@@ -16,7 +16,7 @@ const writers: Record<Harness, { home: (dataDir: string) => unknown; project: (d
   pi: { home: installPi, project: connectPi },
 };
 
-/** One harness's Wisdom setup, in its home in `.wisdom` (`wisdom init`) or in the project's own
+/** One harness's Wisdom setup, in its home in `.wisdom` (an earlier version's separate login) or in the project's own
  * settings (`wisdom connect`), that no longer works as this copy of Wisdom would write it. */
 export interface RepairTarget {
   harness: Harness; place: Place;
@@ -42,7 +42,7 @@ export function repairTargets(dataDir: string): RepairTarget[] {
   }));
 }
 
-/** Rewrite each broken setup the way `wisdom init` or `wisdom connect` would, after copying every
+/** Rewrite each broken setup the way `wisdom connect` would, after copying every
  * file it changes into `.wisdom/backups/<id>/`, so `restore` can put them back exactly.
  * A running harness keeps the hooks it started with until it restarts. Codex runs changed hooks
  * only after they are reviewed again in /hooks, so `codexReview` says when that is needed.

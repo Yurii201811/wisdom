@@ -143,7 +143,7 @@ async function createApp(io: DeployIO, manifest: Record<string, unknown>, owner:
 export async function deployCommits(cwd: string, io: DeployIO, options: { public?: boolean } = {}): Promise<{ url: string; written: string[] }> {
   const project = topLevel(cwd);
   const policy = readPolicy(project);
-  if (!policy) throw new Error(`The team's Commits dashboard is for a team-mode repository: ${POLICY_FILE} is not here. An admin starts team mode with: wisdom team init`);
+  if (!policy) throw new Error(`The team's Commits dashboard is for a team-mode repository: ${POLICY_FILE} is not here. An admin starts team mode with: wisdom connect`);
   const remote = policy.remote ?? 'origin';
   const repository = repositoryOf(project, remote);
   const [owner, name] = repository.split('/');

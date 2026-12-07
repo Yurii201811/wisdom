@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/@oqura/wisdom"><img src="https://img.shields.io/badge/npm-%40oqura%2Fwisdom-CB3837?logo=npm" alt="npm: @oqura/wisdom"></a>
+  <a href="https://www.npmjs.com/package/@wisdomlayer/wisdom"><img src="https://img.shields.io/badge/npm-%40wisdomlayer%2Fwisdom-CB3837?logo=npm" alt="npm: @wisdomlayer/wisdom"></a>
   <a href="https://wisdomlayer.github.io/wisdom-docs/"><img src="https://img.shields.io/badge/docs-wisdom--docs-0891b2" alt="Docs: wisdom-docs"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue.svg" alt="License: Apache 2.0"></a>
   <img src="https://img.shields.io/badge/node-%3E%3D24-green.svg" alt="Node 24+">
@@ -37,7 +37,7 @@ The agent's own hooks send each event to a small daemon on your machine. The dae
 **Step 1:** Install
 
 ```sh
-npm install -g @oqura/wisdom
+npm install -g @wisdomlayer/wisdom
 ```
 
 **Step 2:** Connect a project
@@ -46,6 +46,8 @@ npm install -g @oqura/wisdom
 cd your-project
 wisdom connect
 ```
+
+It records every agent installed on your machine. In a repository with a remote it asks whether to share sessions with a team; Enter takes the recommended answer, "No, just me".
 
 **Step 3:** Use your agent as usual
 
@@ -56,7 +58,7 @@ claude      # or codex, or pi
 Sessions are recorded with your normal login. Open them with:
 
 ```sh
-wisdom usage
+wisdom view usage
 ```
 
 The first time in a project, Codex asks you to trust it and to approve Wisdom's hooks in `/hooks`, and Pi asks you to trust it. On Windows PowerShell with scripts blocked, use `wisdom.cmd` and `npm.cmd`.
@@ -71,12 +73,11 @@ Your settings for the project are in `wisdom.yaml`, which `wisdom connect` write
 | <img src="dashboard/assets/icons/codex.png" alt="" width="24" height="24" align="absmiddle"> &nbsp; [Codex CLI](https://developers.openai.com/codex) | 0.166.0 | Hooks | Trust the project and approve the hooks once |
 | <img src="dashboard/assets/icons/pi.svg" alt="" width="24" height="24" align="absmiddle"> &nbsp; [Pi](https://pi.dev) | 1.2.0 | Extension | Start it in the project's folder and trust the project once |
 
-## Two ways to record
+## How it records
 
-- **`wisdom connect`** (above) records `claude`, `codex` and `pi` with your normal login. It adds Wisdom's hook to the project's agent settings and keeps those files out of git. Claude Code and Pi are recorded when started in the project's folder.
-- **`wisdom init`**, then **`wisdom track claude`** (or `codex`, `pi`), gives each agent its own home inside `.wisdom/` and touches nothing else. Each agent logs in once for that project. Use it to keep everything in one folder, or to record sessions started from a subfolder.
+`wisdom connect` (above) records `claude`, `codex` and `pi` with your normal login, and their own resumes too (`claude --resume`, `codex resume`, `pi --resume`). It adds Wisdom's hook to the project's agent settings and keeps those files out of git. Claude Code and Pi are recorded when started in the project's folder.
 
-Details in [two ways to record](docs/usage.md#two-ways-to-record).
+Details in [how recording works](docs/usage.md#how-recording-works).
 
 ## Commands
 
@@ -84,22 +85,22 @@ Details in [two ways to record](docs/usage.md#two-ways-to-record).
 | --- | --- |
 | `wisdom glance [latest]` | List sessions, or show one session turn by turn |
 | `wisdom open t3 --capture latest` | One turn in full: replies, tool calls with output, diffs |
-| `wisdom usage` | Print the address of Usage, the local session viewer (`wisdom dashboard` too) |
-| `wisdom commits` | Print the address of Commits: main and your branches, each commit and the sessions behind it, live |
-| `wisdom resume <id>` | Continue a session, still recording |
-| `wisdom handoff codex` | Start another agent that reads the last session first (`--emit`: in the background, reading only) |
+| `wisdom view` | Print the address of Usage, the local session viewer, and of Commits: main and your branches, each commit and the sessions behind it, live (`view usage`, `view commits` for one) |
+| `wisdom handoff codex` | Start another agent that reads the last session first, in this terminal |
+| `wisdom ask <id> "…"` | Ask a session in the background, reading only; prints its reply and how to continue it |
 | `wisdom share <id>` / `wisdom import <file>` | Send a session to a teammate, read one you received |
 | `wisdom export <id> --out session.md` | A session as Markdown, for a PR or an issue |
+| `wisdom glance --search "words"` | Find the turns where something was done or said, across sessions |
 | `wisdom glance --commit HEAD` | Which recorded steps made each piece of a commit, with its guide |
-| `wisdom guide model enable` / `disable` | Whether a model writes each commit's guide, instead of the plain one |
+| `wisdom guide model on\|off` | Whether a model writes each commit's guide, instead of the plain one |
 | `wisdom guide <commit> [--model]` | Write one commit's guide now, plain or by a model; `--ignore "<session>: <reason>"` leaves a session out |
-| `wisdom team init` | Turn on team mode: write `wisdom-team.yaml` to commit |
 | `wisdom team trust` | Read and allow the commands the team file runs on your machine |
-| `wisdom team fetch` / `push` | Read teammates' sessions, or send yours without a `git push` |
+| `wisdom team fetch` / `push` | Read teammates' sessions, or send now what your next `git push` would send |
 | `wisdom team delete <id>` | Remove a pushed session for everyone |
-| `wisdom commits deploy` | Set up Commits for the whole team, from your git remote, behind a GitHub sign-in |
-| `wisdom check --range A..B` | In CI: each agent commit has a guide and its sessions are pushed |
+| `wisdom commits deploy` | Set up Commits for the whole team, from your git remote, behind a GitHub sign-in (`wisdom view commits --team` prints its address) |
+| `wisdom team check --range A..B` | In CI: each agent commit has a guide and its sessions are pushed |
 | `wisdom doctor` | Check the setup and print the fix for each problem |
+| `wisdom uninstall` | Undo Wisdom in every project, before `npm uninstall -g` (see [uninstall](docs/installation.md#uninstall)) |
 | `wisdom disconnect` | Stop recording a connected project; recordings are kept |
 
 Full reference in [usage](docs/usage.md).
@@ -129,20 +130,20 @@ New in 0.6.0.
 
 `wisdom glance --commit HEAD` lists each piece of a commit with the recorded step that made it, and says `not recorded` for anything no session explains. Start from `git blame` and you get from a line of code to the turn that wrote it. Wisdom keeps that answer for each commit you make while it runs, in your own `.git`, never on a branch.
 
-Each commit with agent work can also get a short **guide**: what changed and why, citing the steps. Outside team mode, Wisdom builds a plain one from the record each time you read it; `wisdom guide model enable` has a cheap model (Claude Haiku through your own Claude Code) read the sessions since your last commit and write it.
+Each commit with agent work can also get a short **guide**: what changed and why, citing the steps. Outside team mode, Wisdom builds a plain one from the record each time you read it; `wisdom guide model on` has a cheap model (Claude Haiku through your own Claude Code) read the sessions since your last commit and write it.
 
-`wisdom commits` shows the same in the browser: what landed on main and how, your other branches, each commit with its pieces, guide and sessions, and a session's turns down to the chat view. Every status is checked again against your recordings, and the page follows along live as you or an agent commit, amend or rebase. More in [Commits on this machine](docs/usage.md#commits-on-this-machine).
+`wisdom view commits` shows the same in the browser: what landed on main and how, your other branches, each commit with its pieces, guide and sessions, and a session's turns down to the chat view. Every status is checked again against your recordings, and the page follows along live as you or an agent commit, amend or rebase. More in [Commits on this machine](docs/usage.md#commits-on-this-machine).
 
 ## Team mode
 
 Team mode lets teammates read the sessions behind each other's commits. It's opt-in per repository, and everything travels through your own git remote as hidden refs, never on a branch and never to Wisdom.
 
 <p align="center">
-  <img src="docs/assets/team-mode.svg" alt="Maya works with Claude Code, Sam with Codex and Lee with Pi. Each pushes to the same git remote, origin, as usual. Beside the branches, under refs/wisdom/ and the repository's ID, it keeps a record for each commit and every teammate's sessions. Anyone on the team runs wisdom team fetch and reads any commit with wisdom glance --commit, and CI checks every pull request with wisdom check." width="900">
+  <img src="docs/assets/team-mode.svg" alt="Maya works with Claude Code, Sam with Codex and Lee with Pi. Each pushes to the same git remote, origin, as usual. Beside the branches, under refs/wisdom/ and the repository's ID, it keeps a record for each commit and every teammate's sessions. Anyone on the team runs wisdom team fetch and reads any commit with wisdom glance --commit, and CI checks every pull request with wisdom team check." width="900">
 </p>
 
 ```sh
-wisdom team init                  # writes wisdom-team.yaml; commit and push it
+wisdom connect                    # an admin: answer "Yes, I maintain this repo"; commit and push wisdom-team.yaml
 wisdom connect                    # every teammate, after pulling it: installs Wisdom's git hooks
 wisdom team trust                 # only if it names a check or guides.command: read them, then allow
 git commit && git push            # as usual
@@ -150,10 +151,10 @@ wisdom team fetch                 # bring teammates' sessions here, read-only
 wisdom glance --commit <commit>   # any commit, with the steps that made it and its guide
 ```
 
-- **On commit**, Wisdom adds a `Wisdom-Record:` line to the message as a readable backup. A background job then keeps the record, and for agent work Wisdom's plain guide. Run `wisdom guide model enable` to have a model write it instead.
+- **On commit**, Wisdom adds a `Wisdom-Record:` line to the message as a readable backup. A background job then keeps the record, and for agent work Wisdom's plain guide. Run `wisdom guide model on` to have a model write it instead.
 - **When a commit gets a new sha** (an amend, a rebase, a squash or rebase merge on GitHub), a [commit link](docs/team.md#commit-links) leads from it to the records of the commits it came from: git's own hook writes it on your machine, and a CI job (`wisdom team relink`) writes it for merges GitHub makes. `wisdom team sync on` has `git pull` bring them.
 - **On push**, your `git push` waits for any guide still being written, up to five minutes, then sends the commit links, the sessions and the records, every possible secret redacted. A failure here never stops your push.
-- **In CI**, `wisdom check --range origin/main..HEAD` fails a pull request whose agent commits have no guide, or whose sessions aren't on the remote.
+- **In CI**, `wisdom team check --range origin/main..HEAD` fails a pull request whose agent commits have no guide, or whose sessions aren't on the remote.
 - **To remove** a pushed session for everyone, run `wisdom team delete <id>`. `wisdom team prune` removes sessions older than `retentionDays` in `wisdom-team.yaml`.
 - **For the whole team in the browser**, `wisdom commits deploy` sets up Commits from the remote, rebuilt by CI on each pull request and merge, behind a GitHub sign-in: only people who can read the repository see its data. It runs on Vercel; a company needs Vercel Pro. See [Commits for your team](docs/team.md#commits-for-your-team).
 
@@ -161,7 +162,7 @@ Tested with GitHub so far, not yet GitLab, and a pull request from a fork can't 
 
 ## Usage, the session viewer
 
-`wisdom usage` prints the address of Usage, a local viewer for every session in the project, live while the agent runs.
+`wisdom view usage` prints the address of Usage, a local viewer for every session in the project, live while the agent runs.
 
 | Overview | Chat view |
 | --- | --- |

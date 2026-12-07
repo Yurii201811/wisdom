@@ -8,6 +8,7 @@ import { diagnose } from '../src/setup/doctor.js';
 import { skillState } from '../src/harnesses/launch.js';
 import { installClaudeCode } from '../src/harnesses/claude-code/launch.js';
 import { installCodex } from '../src/harnesses/codex/launch.js';
+import { connect } from '../src/setup/connect.js';
 import { installPi, launchPi } from '../src/harnesses/pi/launch.js';
 
 const shipped = fileURLToPath(new URL('../../skills/wisdom-ledger/SKILL.md', import.meta.url));
@@ -43,21 +44,23 @@ test('installing again replaces an old skill and leaves other skills alone', () 
   } finally { fs.rmSync(data, { recursive: true, force: true }); }
 });
 
-test('doctor says when a harness home is missing the skill, and how to fix it', async () => {
-  const data = temp();
+test('doctor says when a connected project is missing the skill, and how to fix it', async () => {
+  const root = temp();
+  const data = path.join(root, '.wisdom');
+  fs.mkdirSync(data);
   try {
-    const home = installPi(data);
-    fs.rmSync(path.join(home, 'skills'), { recursive: true });
+    connect(data, ['pi']);
+    fs.rmSync(path.join(root, '.agents', 'skills'), { recursive: true });
     const checks = await diagnose(data, { claude: 'wisdom-test-none', codex: 'wisdom-test-none', pi: () => '1.2.0' });
     const pi = checks.find(check => check.name === 'Pi')!;
     assert.equal(pi.level, 'note');
     assert.match(pi.detail, /reading skill is missing/);
-    assert.equal(pi.fix, 'wisdom init');
-    installPi(data);
+    assert.equal(pi.fix, 'wisdom connect');
+    connect(data, ['pi']);
     const fixed = (await diagnose(data, { claude: 'wisdom-test-none', codex: 'wisdom-test-none', pi: () => '1.2.0' })).find(check => check.name === 'Pi')!;
     assert.equal(fixed.level, 'ok');
-    assert.equal(fixed.detail, 'hooks in place, skill installed, version 1.2.0');
-  } finally { fs.rmSync(data, { recursive: true, force: true }); }
+    assert.equal(fixed.detail, 'hooks in place in the project\'s settings (your own login), skill installed, version 1.2.0');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 test('the skill teaches the wisdom command first, and Pi no longer needs a launch flag', () => {

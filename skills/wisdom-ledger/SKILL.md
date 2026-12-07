@@ -1,6 +1,6 @@
 ---
 name: wisdom-ledger
-description: Read a recorded coding-agent session (Pi, Claude Code, or Codex) from the Wisdom ledger to review what was asked, done, changed and claimed, or to debug tracked agent work. Two moves, glance and open, return recorded evidence in plain text. Also use it to hand work, a bug or a follow-up to another session (the one that wrote the code, or a new Claude Code or Codex session) with `wisdom handoff`.
+description: Read a recorded coding-agent session (Pi, Claude Code, or Codex) from the Wisdom ledger to review what was asked, done, changed and claimed, to find where something was done or decided across sessions, or to debug recorded agent work. Two moves, glance and open, return recorded evidence in plain text. Also use it to hand work, a bug or a follow-up to another session (the one that wrote the code, or a new Claude Code or Codex session) with `wisdom ask`.
 ---
 
 # Read a Wisdom session
@@ -10,14 +10,15 @@ Wisdom's background service if it is stopped.
 
 ```sh
 wisdom glance                    # recorded sessions, newest first
+wisdom glance --search "session naming"  # turns across sessions that hold these words
 wisdom glance latest             # one session: its shape and every turn
 wisdom open t3 --capture latest  # turn 3, whole
 ```
 
-If PowerShell blocks `wisdom`, use `wisdom.cmd`. If `wisdom` is not found, `wisdom track` sets
+If PowerShell blocks `wisdom`, use `wisdom.cmd`. If `wisdom` is not found, a session Wisdom started (handoff, ask, clone) has
 `WISDOM_CLI_PATH`: run `node "$env:WISDOM_CLI_PATH" glance latest` (PowerShell) or
 `node "$WISDOM_CLI_PATH" glance latest` (POSIX). If you have a `ledger` tool, it takes the same
-moves as `{glance:true}`, `{capture, glance:true}`, `{glance:true, commit}` and `{capture, open}`, and returns the same text.
+moves as `{glance:true}`, `{capture, glance:true}`, `{glance:true, commit}`, `{glance:true, search}` and `{capture, open}`, and returns the same text.
 
 ## Two moves
 
@@ -32,6 +33,17 @@ moves as `{glance:true}`, `{capture, glance:true}`, `{glance:true, commit}` and 
      only listed by size, or an edit's raw input).
    - `a1` opens a subagent with the same layers; `a1/c2` opens one of its calls.
    - `outside` shows calls and changes recorded outside any turn.
+
+**"Where did we …?"** Don't glance sessions one by one: search. Turn the question into 2 to 4
+short phrasings, using the words people would have written then, and send them together:
+`wisdom glance --search "session naming" --search "rename session" --search "session title"`.
+Their rankings are merged. Search matches words, not meaning, so synonyms are yours to add;
+leave out the question's own words ("where did we"). `--file src/auth` keeps the turns that
+changed that folder or file, by whole names (`auth.ts`, not `auth`; it works alone too, newest
+first), and `--since 2026-11-01` those from that day on; use them only when the person said so. Open the best two or three before answering: a
+match says where the words are, not that it answers, and your own session's talk about the
+subject can match too. No good match: try other words before you say it isn't recorded.
+Inputs, replies, commands and changed file names are searched, not tool output or patches.
 
 **From a commit.** `wisdom glance --commit HEAD` (or a hash or branch) lists each piece of the
 commit with the steps that made it: `@@ -2,1 +2,1 @@  t1/c1 in session 7e1f2a3b`. Open a step
@@ -86,7 +98,7 @@ smallest proof, compare the final reply's claims with the evidence, and stop.
 - `cloned from <id>` in a glance header: this session began as a copy of that one. Its earlier turns
   happened there; open them in that session.
 - `continues <id>` or `continued after <id>` in a glance header: this session carries on that session's work, after
-  a `wisdom handoff`. Read that session first, and check its claims against its own evidence.
+  a `wisdom handoff` or `wisdom ask`. Read that session first, and check its claims against its own evidence.
 - A cost `reported before the last 3 model calls` is the harness's last report, so it is lower than the real cost.
 - `script step` is Codex's own scripting (`exec`, `wait`); the `Bash` or `apply_patch` calls beside it are the real actions.
 - `reported-by-harness` on a patch is the harness's own account of the change: Wisdom did not observe it.
@@ -97,16 +109,16 @@ smallest proof, compare the final reply's claims with the evidence, and stop.
 
 When the user asks you to hand work to another session (one that made the code you found a
 problem in, or a new Claude Code or Codex session), run
-`wisdom handoff <full session ID | claude | codex> --emit "<what it should know>"` (always
-`--emit`: without it the session opens in a terminal, which you can't use). In those quoted
+`wisdom ask <full session ID | claude | codex> "<what it should know>"` (not `wisdom handoff`,
+which opens the session in a terminal you can't use). In those quoted
 words, in a few plain lines: the goal; what you found, with positions (`t3/c2`) and file names;
 what you tried and ruled out; and what you want back. Wisdom adds the facts itself (your turns
 and changed files, the branch, files that changed since that session last worked), so don't
 repeat those. That session reads yours in the background, checks it, changes nothing, and the
-command prints `Handoff complete: …` with its reply (what happened, still open, conflicts or
-questions, next), or `Handoff failed: …`. The work goes on there when the user opens it with
-`wisdom resume`. Run it as a background command if you can, so you keep working, and tell the
-user what it printed. From Codex or Pi, add `--from <your session ID>`. Into a session that is
+command prints `Answered: …` with its reply (what happened, still open, conflicts or
+questions, next), or `No answer: …`. The work goes on there when the user runs the
+`Continue it:` command it prints. Run it as a background command if you can, so you keep working, and tell the
+user what it printed. From Codex or Pi, add `--source <your session ID>`. Into a session that is
 still open, it starts nothing.
 
 ## Limits

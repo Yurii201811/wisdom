@@ -3,7 +3,7 @@ import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-/** Where the Commits server says it is listening, for `wisdom commits` and the daemon's health. */
+/** Where the Commits server says it is listening, for `wisdom view commits` and the daemon's health. */
 export const commitsStateFile = (dataDir: string) => path.join(dataDir, 'commits.json');
 
 export type CommitsState = { url?: string; status: 'starting' | 'running' | 'exited'; log: string } | { status: 'unavailable'; reason: string };

@@ -11,12 +11,13 @@ Agents address evidence by position (`t3`, `t3/c2`, `a1`, `outside`), never by c
 
 ## The skill
 
-`wisdom init` copies the [wisdom-ledger skill](../skills/wisdom-ledger/SKILL.md) into each harness's home in `.wisdom/`, so every session there has it, however it was started. `init`, `track` and `resume` replace the copy, so it stays in step with your Wisdom version. `wisdom doctor` reports it if it's missing or outdated.
+`wisdom connect` copies the [wisdom-ledger skill](../skills/wisdom-ledger/SKILL.md) into the project's skill folders (`.claude/skills/`, `.agents/skills/`), so every session started in the project has it. `connect` replaces the copy, so it stays in step with your Wisdom version. `wisdom doctor` reports it if it's missing or outdated.
 
 The skill teaches the agent to run the CLI in its shell, inside the project:
 
 ```sh
 wisdom glance                    # recorded sessions, newest first
+wisdom glance --search "words"   # turns across sessions that hold these words
 wisdom glance latest             # one session: its shape and every turn
 wisdom open t3 --capture latest  # turn 3, whole
 ```
@@ -50,7 +51,7 @@ wisdom open t3 --capture <session> --at <version> --from 301 | head -n 300
 
 ## MCP (optional)
 
-Most agents don't need this. It's for an agent with no shell, or if you prefer a tool over a command. The server exposes one read-only tool, `ledger`, with five parameters: `capture`, `glance`, `open`, `from` and `at`. It returns the same text as the CLI, and it can't start a harness or edit code. `wisdom track` already passes it to Claude Code and Codex. In a project set up with `wisdom connect`, agents read with the skill; add the tool as below if you want it there too.
+Most agents don't need this. It's for an agent with no shell, or if you prefer a tool over a command. The server exposes one read-only tool, `ledger`, with five parameters: `capture`, `glance`, `open`, `from` and `at`. It returns the same text as the CLI, and it can't start a harness or edit code. Agents read with the skill, and Wisdom adds the tool to no session, not even one `handoff` or `clone` starts: a tool given to one run would be gone when you resume the session with the agent's own command. Add it as below if you want it; then every session of that agent has it, resumed ones too. (Before 0.7.0, sessions `handoff` and `clone` started got it, turned off by `mcp: false` in `wisdom.yaml`. That setting now does nothing, and `wisdom doctor` says so.)
 
 To add it to another agent:
 

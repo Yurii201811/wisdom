@@ -7,14 +7,14 @@ import { adapter, userHome } from '../harnesses/index.js';
 import { hookState, settingsFiles, type Place } from '../harnesses/launch.js';
 import { moveFolder } from '../harnesses/types.js';
 import { hash } from '../storage/ledger.js';
-import { cloneNote, harnessHome } from '../core/paths.js';
+import { cloneNote } from '../core/paths.js';
 import type { CloneNote, Manifest } from '../core/schema.js';
 
 interface Source { readVersion: number; manifest: Manifest; file?: string; bytes: number; turns: number;
   changes: { path: string; afterHash: string | null }[]; sharedFrom?: string }
 
 export interface ClonePlan {
-  /** The harness command and arguments that resume the copy, as `wisdom resume` would. */
+  /** The harness command and arguments that resume the copy, as the agent's own resume does. */
   command: string;
   /** Where the copy runs: Wisdom's home for the harness, or the person's own in a connected project. */
   place: Place;
@@ -58,9 +58,13 @@ export async function planClone(connection: Connection, dataDir: string, ref: st
   const { manifest } = source;
   if (!source.file || !source.bytes) throw new Error(`${manifest.captureId} has no copy of its harness transcript, so it cannot be cloned. Read it instead, or hand off from it.`);
   const harness = adapter(manifest.harness);
-  // A connected project runs the harness in the person's own home, so the copy goes there.
-  const place: Place = hookState(dataDir, manifest.harness as keyof typeof settingsFiles.home, 'project') === 'none' ? 'home' : 'project';
-  const home = place === 'project' ? userHome(manifest.harness) : harnessHome(dataDir, manifest.harness);
+  // A clone is a new session, so it runs connected, in the person's own home: the copy goes there
+  // (policy 5.32). Nothing is written when the project is not connected for that harness.
+  const place: Place = 'project';
+  if (hookState(dataDir, manifest.harness as keyof typeof settingsFiles.home, place) === 'none') {
+    throw new Error(`This project is not connected for ${manifest.harness}, so a clone would not be recorded. Run: wisdom connect`);
+  }
+  const home = userHome(manifest.harness);
   const sessionId = randomUUID();
   const file = harness.sessionFile(home, sessionId, cwd, now);
   const note = cloneNote(dataDir, sessionId);

@@ -3,7 +3,7 @@
 A local web viewer that shows a project's recorded sessions live. It ships with the package and starts with the daemon, on the daemon's port + 1 (`http://127.0.0.1:7435` by default).
 
 ```sh
-wisdom usage           # prints the address (wisdom dashboard does the same)
+wisdom view usage           # prints the address
 ```
 
 Start the daemon with `--no-dashboard` to skip it. It never affects recording: if it can't start, capture continues, and `wisdom doctor` says why. Its output goes to `.wisdom/dashboard.log`.

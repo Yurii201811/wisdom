@@ -331,9 +331,10 @@ test('wisdom guide --ignore, plain and by a model: the session is listed with it
   const before = resolve(t.alice.dir, recordRef(sha));
   assert.match(run(sha, '--model', '--ignore', 'noisy-se').stderr, /needs a session and a reason/);
   assert.match(run(sha, '--model', '--ignore', 'noisy-se/t1: x').stderr, /whole sessions/);
-  assert.match(run('on').stderr, /is now: wisdom guide model enable/);
-  assert.match(run('model').stderr, /enable\|disable/);
-  assert.match(run('model', 'enable', '--model').stderr, /go with wisdom guide <commit>/);
+  assert.match(run('on').stderr, /is now: wisdom guide model on/);
+  assert.match(run('model').stderr, /Use: wisdom guide model on\|off/);
+  assert.match(run('model', 'enable').stderr, /is now: wisdom guide model on/);
+  assert.match(run('model', 'on', '--model').stderr, /go with wisdom guide <commit>/);
   assert.equal(resolve(t.alice.dir, recordRef(sha)), before);
 
   t.push();
@@ -342,9 +343,9 @@ test('wisdom guide --ignore, plain and by a model: the session is listed with it
   assert.equal(prCheck(t.alice.dir, `${sha}~1..${sha}`).ok, true);
 
   // The switch, and the name the setting had before 0.6.2.
-  assert.equal(run('model', 'enable').status, 0);
+  assert.equal(run('model', 'on').status, 0);
   assert.equal(modelOn(t.alice.data), true);
-  assert.equal(run('model', 'disable').status, 0);
+  assert.equal(run('model', 'off').status, 0);
   assert.equal(modelOn(t.alice.data), false);
   fs.writeFileSync(path.join(t.alice.dir, 'wisdom.yaml'), 'version: 1\nguides:\n  on: true\n');
   assert.equal(modelOn(t.alice.data), true);

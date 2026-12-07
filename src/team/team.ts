@@ -30,7 +30,7 @@ interface Deleted { key: string; deletedAt: string; reason: 'deleted' | 'retenti
 export function policyOrThrow(project: string): Policy {
   const policy = readPolicy(project);
   if (!policy) throw new Error(oldPolicyNote(project)
-    ?? 'This repository has no wisdom-team.yaml, so Wisdom is in local mode: nothing is pushed. An admin starts team mode with: wisdom team init');
+    ?? 'This repository has no wisdom-team.yaml, so Wisdom is in local mode: nothing is pushed. An admin starts team mode with: wisdom connect');
   return policy;
 }
 
@@ -551,7 +551,7 @@ export function prune(captures: SessionStore, remoteName?: string, now = Date.no
   return old;
 }
 
-/** `wisdom check --range base..head`, for CI: every commit of the PR with agent work has a
+/** `wisdom team check --range base..head`, for CI: every commit of the PR with agent work has a
  * checked guide, and every session its record names is on the remote. Needs no data folder. */
 /** One commit as the check found it: `problems` fail it (the check's own rules); `recorded`:
  * whether any record stands for it (none fails nothing: made without Wisdom, or not linked yet).

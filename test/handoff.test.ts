@@ -144,12 +144,12 @@ console.log(JSON.stringify({ args: process.argv.slice(2), handoff: process.env.W
     await send(c, root, 'pi', 'pi-c', 'input');
     const done = await new Promise<{ code: number | null; stdout: string; stderr: string }>(resolve =>
       // The words without `--`, as PowerShell passes them: it drops a `--` it is given.
-      execFile(process.execPath, [bin, 'handoff', 'claude-a', 'fix the error', '--emit', '--claude-bin', fake], { cwd: root, env: { ...process.env, WISDOM_SESSION: 'codex-b' } },
+      execFile(process.execPath, [bin, 'ask', 'claude-a', 'fix the error', '--claude-bin', fake], { cwd: root, env: { ...process.env, WISDOM_SESSION: 'codex-b' } },
         (error, stdout, stderr) => resolve({ code: error ? (error as any).code ?? 1 : 0, stdout, stderr })));
     assert.equal(done.code, 0, done.stderr);
-    assert.match(done.stderr, /^Handing off to claude-code session claude-a, in the background; it reads codex session codex-b first\.$/m);
+    assert.match(done.stderr, /^Asking claude-code session claude-a, in the background; it reads codex session codex-b first\.$/m);
     const [first, , answer, , last] = done.stdout.trim().split(/\r?\n/);
-    assert.equal(first, 'Handoff complete: claude-code session claude-a continued after codex-b.');
+    assert.equal(first, 'Answered: claude-code session claude-a, after reading codex-b.');
     assert.equal(last, 'Read what it did: wisdom glance claude-a');
     const ran = JSON.parse(answer);
     // Held to reading: no editing tools, and the shell runs only Wisdom's reads.
@@ -160,7 +160,7 @@ console.log(JSON.stringify({ args: process.argv.slice(2), handoff: process.env.W
     // The session that ran the handoff keeps its own name; the harness started here is another.
     assert.equal(ran.self, null);
 
-    // Without --emit, the session opens in this terminal as before: resumed, with no background flags.
+    // With handoff, the session opens in this terminal as before: resumed, with no background flags.
     const opened = await new Promise<{ code: number | null; stdout: string; stderr: string }>(resolve =>
       execFile(process.execPath, [bin, 'handoff', 'claude-a', 'fix the error', '--claude-bin', fake], { cwd: root, env: { ...process.env, WISDOM_SESSION: 'codex-b' } },
         (error, stdout, stderr) => resolve({ code: error ? (error as any).code ?? 1 : 0, stdout, stderr })));
@@ -241,23 +241,37 @@ test('a handoff into a running session starts nothing and prints the prompt to p
     await send(daemon.connection, root, 'codex', 'codex-b', 'input');
     // The daemon runs in this process, so the CLI must not block its event loop.
     const run = (...args: string[]) => new Promise<{ code: number | null; stdout: string; stderr: string }>(resolve =>
-      execFile(process.execPath, [bin, 'handoff', ...args], { cwd: root }, (error, stdout, stderr) =>
+      execFile(process.execPath, [bin, ...(args[0] === 'ask' ? [] : ['handoff']), ...args], { cwd: root }, (error, stdout, stderr) =>
         resolve({ code: error ? (error as any).code ?? 1 : 0, stdout, stderr })));
-    const running = await run('claude-a', '--from', 'codex-b', '--', 'the', 'words');
+    const running = await run('claude-a', '--source', 'codex-b', '--', 'the', 'words');
     assert.equal(running.code, 1);
-    assert.match(running.stderr, /^Session claude-a is still running, so Wisdom cannot start it\. Paste this into it instead, or hand the work to a new session: wisdom handoff claude --from codex-b\n/);
+    assert.match(running.stderr, /^Session claude-a is still running, so Wisdom cannot start it\. Paste this into it instead, or hand the work to a new session: wisdom handoff claude --source codex-b\n/);
     // The words after `--` travel as they do without it; codex-b is running, so it is told the handoff is this one.
     assert.match(running.stdout, /^While you were away, Wisdom session codex-b \(codex\) continued this work\.\n\nFrom the person handing it off: the words\n\n[^\n]* It is still running: the handoff its newest turn is waiting on is this one\.\n/);
 
     const said = async (...args: string[]) => (await run(...args)).stderr.trim();
-    assert.equal(await said('nobody'), 'nobody is neither a harness (claude, codex, pi) nor a recorded session\'s full ID. glance lists sessions.');
-    assert.equal(await said('codex', '--from', 'missing'), 'No recorded session has the ID missing. Use the full session ID; glance lists them.');
-    assert.equal(await said('claude-a', '--from', 'claude-a'), 'A session cannot continue itself.');
-    assert.equal(await said(), 'Use: wisdom handoff claude|codex|pi|SESSION-ID [--from SESSION-ID] [--emit] ["what it should know"]');
-    // Pi can't be held to reading, so it takes no emitted handoff, new or existing.
-    assert.match(await said('pi', '--from', 'codex-b', '--emit'), /^Pi cannot take an emitted handoff: it reads a recording only through its shell, which could also change files\. Emit it to claude or codex, or open it without --emit\.$/);
+    assert.equal(await said('nobody'), 'nobody is neither a harness (claude, codex, pi) nor a recorded session (its ID, or its first 8 characters or more). glance lists sessions.');
+    assert.equal(await said('codex', '--source', 'missing'), 'No recorded session matches missing: give its ID, or its first 8 characters or more. glance lists them.');
+    assert.equal(await said('claude-a', '--source', 'claude-a'), 'A session cannot continue itself.');
+    assert.equal(await said(), 'Use: wisdom handoff claude|codex|pi|SESSION-ID [--source SESSION-ID] ["what it should know"]');
+    assert.equal(await said('ask'), 'Use: wisdom ask claude|codex|SESSION-ID [--source SESSION-ID] "what to answer"');
+    // The names before 0.7.0 say what replaced them.
+    assert.match(await said('codex', '--from', 'codex-b'), /^--from is now --source for handoff: /);
+    assert.match(await said('codex', '--emit'), /^wisdom handoff --emit is now: wisdom ask /);
+    // Pi can't be held to reading, so it can't be asked, new or existing.
+    assert.match(await said('ask', 'pi', '--source', 'codex-b'), /^Pi cannot be asked in the background: it reads a recording only through its shell, which could also change files\. Ask claude or codex, or open it with wisdom handoff\.$/);
+
+    // A session is named as glance names it: its ID, or a unique start of 8 characters or more.
+    await send(daemon.connection, root, 'claude-code', 'aaaaaaaa-1111', 'input');
+    await send(daemon.connection, root, 'claude-code', 'aaaaaaaa-2222', 'input');
+    await send(daemon.connection, root, 'codex', 'bbbbbbbb-3333', 'input');
+    assert.match(await said('bbbbbbbb', '--source', 'codex-b'), /^Session bbbbbbbb-3333 is still running/);
+    assert.match(await said('claude-a', '--source', 'bbbbbbbb'), /^Session claude-a is still running, .* wisdom handoff claude --source bbbbbbbb-3333$/m);
+    assert.equal(await said('aaaaaaaa'), '"aaaaaaaa" matches 2 sessions; use more of the ID. glance lists them.');
+    assert.equal(await said('codex', '--source', 'aaaaaaaa'), '"aaaaaaaa" matches 2 sessions; use more of the ID. glance lists them.');
+    assert.match(await said('bbbbbbb'), /^bbbbbbb is neither a harness/);
     await send(daemon.connection, root, 'pi', 'pi-c', 'input');
-    assert.match(await said('pi-c', '--from', 'codex-b', '--emit'), /^Session pi-c is a Pi session; Pi cannot take an emitted handoff:/);
+    assert.match(await said('ask', 'pi-c', '--source', 'codex-b'), /^Session pi-c is a Pi session; Pi cannot be asked in the background:/);
   } finally {
     await daemon.close();
     fs.rmSync(root, { recursive: true, force: true });

@@ -8,7 +8,7 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 
 test('the npm package holds what an install runs, and nothing else', () => {
   const pkg = JSON.parse(fs.readFileSync(new URL('package.json', `file:///${root.replaceAll('\\', '/')}`), 'utf8'));
-  assert.equal(pkg.name, '@oqura/wisdom');
+  assert.equal(pkg.name, '@wisdomlayer/wisdom');
   assert.equal(pkg.license, 'Apache-2.0');
   assert.equal(pkg.private, undefined);
   assert.equal(pkg.bin.wisdom, 'dist/src/bin.js');

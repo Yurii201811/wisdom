@@ -81,7 +81,7 @@ test('connect puts Wisdom in the project\'s own settings, kept out of git; disco
     assert.match(json(path.join(root, '.codex', 'hooks.json')).hooks.SessionStart[0].hooks[0].command, /integrations\/codex\/hook\.mjs" ".*" project$/);
     for (const folder of ['.claude', '.agents']) assert(fs.existsSync(path.join(root, folder, 'skills', 'wisdom-ledger', 'SKILL.md')));
     assert.equal(hookState(data, 'claude-code', 'project'), 'current');
-    assert.equal(hookState(data, 'claude-code', 'home'), 'none', 'connect leaves wisdom track\'s homes alone');
+    assert.equal(hookState(data, 'claude-code', 'home'), 'none', 'connect leaves an earlier version\'s separate homes alone');
 
     const exclude = fs.readFileSync(path.join(root, '.git', 'info', 'exclude'), 'utf8');
     for (const pattern of ['/.claude/settings.local.json', '/.codex/hooks.json', '/.claude/skills/wisdom-ledger/', '/.agents/skills/wisdom-ledger/']) {
@@ -109,6 +109,18 @@ test('connect puts Wisdom in the project\'s own settings, kept out of git; disco
     }
     assert.doesNotMatch(git(root, 'status', '--porcelain', '--untracked-files=all'), /\.claude|\.codex|\.agents/);
     assert.equal(readConnected(data)['claude-code']?.since, '2026-11-07T10:00:00.000Z');
+
+    // Chosen not to be recorded (connect's question): its connection goes, and only its; a skill
+    // folder another connected harness uses stays.
+    const chosen = connect(data, ['claude-code'], new Date('2026-11-10T10:00:00.000Z'), ['codex']);
+    assert.deepEqual([chosen.connected, chosen.kept], [['claude-code'], []]);
+    assert(!fs.existsSync(path.join(root, '.codex')), 'its hook file is gone');
+    assert(!fs.existsSync(path.join(root, '.agents')), 'no connected harness uses .agents now');
+    assert(fs.existsSync(path.join(root, '.claude', 'skills', 'wisdom-ledger', 'SKILL.md')));
+    assert.equal(readConnected(data).codex, undefined);
+    assert.doesNotMatch(fs.readFileSync(excludeFile, 'utf8'), /\.codex|\.agents/);
+    assert.doesNotMatch(git(root, 'status', '--porcelain', '--untracked-files=all'), /\.claude|\.codex|\.agents/);
+    connect(data, ['claude-code', 'codex'], new Date('2026-11-11T10:00:00.000Z'));
 
     assert.deepEqual(disconnect(data), ['claude-code', 'codex']);
     assert.deepEqual(json(path.join(root, '.claude', 'settings.local.json')), local);

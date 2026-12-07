@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { health as readHealth, repairPlan, restoreBackup, runRepair, type Backup, type Check, type Health, type RepairTarget } from '@/lib/api';
 import { harnessLabel, plural, since } from './bits';
 
-const placeWords = { home: 'its home in .wisdom (wisdom track)', project: 'this project’s own settings (wisdom connect)' } as const;
+const placeWords = { home: 'Wisdom’s separate login from an earlier version (wisdom connect replaces it)', project: 'this project’s own settings (wisdom connect)' } as const;
 const problemWords = { hooks: 'its hooks point to a copy of Wisdom that moved or is another one, so nothing is recorded', skill: 'its reading skill is missing or older' } as const;
 
 /** `wisdom doctor`, as a small button in the top bar whose dot shows the state; clicking it opens
@@ -92,7 +92,7 @@ export function HealthStrip({ recording }: { recording: number }) {
           )}
           {confirming === 'repair' && (
             <div className="repair-confirm">
-              <strong>Repair rewrites Wisdom’s hooks and reading skill, as wisdom init or wisdom connect would:</strong>
+              <strong>Repair rewrites Wisdom’s hooks and reading skill, as wisdom connect would:</strong>
               <ul>{repairable.map(t => <li key={`${t.harness}-${t.place}`}>{harnessLabel[t.harness] ?? t.harness}, in {placeWords[t.place]}: {problemWords[t.problem]}.</li>)}</ul>
               <p className="small">First, every file it changes is copied into <code>.wisdom/backups/</code>, so it can be restored below:</p>
               <ul className="paths">{[...new Set(repairable.flatMap(t => t.files))].map(f => <li key={f}><code>{f}</code></li>)}</ul>

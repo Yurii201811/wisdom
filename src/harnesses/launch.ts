@@ -5,15 +5,14 @@ import { harnessHome } from '../core/paths.js';
 import { settingsOrDefaults } from '../core/settings.js';
 import { writeJson } from '../storage/ledger.js';
 
-/** What `wisdom track <harness>` runs: the harness with its home set to Wisdom's folder.
- * Recording does not depend on it; the hooks live in that home.
+/** What handoff and clone run: the harness, connected (the person's own home) or, to continue a
+ * session an earlier version recorded in Wisdom's separate login, with its home set to that folder.
+ * Recording does not depend on it; the hooks live in the settings.
  */
 export interface Launch {
   command: string;
   args: string[];
   env?: Record<string, string>;
-  /** Interactive hook review only; do not start the MCP server. */
-  setupOnly?: boolean;
 }
 
 /** A harness program as Node can start it: the file, and any arguments that come first. */
@@ -75,8 +74,8 @@ export function hookCommand(harness: string, dataDir: string, project = false): 
   return `node "${file}" "${data}"${project ? ' project' : ''}`;
 }
 
-/** Where a harness's settings name Wisdom: in its home in Wisdom's folder (`wisdom init`), and
- * in the project (`wisdom connect`), where its own login is used. Skills go under `<skills>/skills`.
+/** Where a harness's settings name Wisdom: in the project (`wisdom connect`), where its own login
+ * is used, and, for sessions an earlier version recorded in its separate login, in its home in Wisdom's folder. Skills go under `<skills>/skills`.
  */
 export const settingsFiles = {
   home: { 'claude-code': 'settings.json', codex: 'hooks.json', pi: 'settings.json' },
@@ -119,8 +118,6 @@ export function placeSkill(folder: string, dataDir: string): void {
   else installSkill(folder);
 }
 
-/** Whether a session Wisdom starts gets the read-only `ledger` MCP tool (`mcp: false` in wisdom.yaml: no). */
-export const mcpOn = (dataDir: string) => settingsOrDefaults(path.dirname(path.resolve(dataDir))).mcp !== false;
 
 /** Take Wisdom's skill out of a folder's `skills`, leaving any other skill as it is. */
 export function removeSkill(folder: string): void {

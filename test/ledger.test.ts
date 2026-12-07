@@ -188,7 +188,7 @@ test('MCP serves the same read-only ledger and captures survive daemon restart',
     const recovered = (await call(daemon.connection, '/ledger', { capture: manifest.captureId, glance: true })).text;
     assert.match(recovered, /^session [^\n]* · interrupted/);
     // The session ID is the harness's own, with the command that resumes it under recording.
-    assert.match(recovered, /^resume with: wisdom resume s$/m);
+    assert.match(recovered, /^resume with: pi --session s \(in .*\)$/m);
     assert.match((await call(daemon.connection, '/ledger', { glance: true })).text, /^s  pi  [^\n]* 1 turn  /m);
     assert.match(recovered, /^t1  in {8}Preserve this intent\.$/m);
     const unauthorized = await fetch(daemon.connection.url + '/ledger', { method: 'POST', body: '{}' });
