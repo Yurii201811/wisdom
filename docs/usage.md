@@ -75,7 +75,7 @@ When an agent runs out mid-task, you want another harness to carry on, or a sess
 
 ```sh
 wisdom handoff codex                          # a new Codex session reads the newest session from another harness, else Codex's own
-wisdom handoff pi --source 0f3c8a1e-…         # name the session to read, by its full ID
+wisdom handoff pi --source 0f3c8a1e-…         # name the session to read, by its ID or first 8+ characters
 wisdom handoff 0f3c8a1e-… --source 01a1aca0-… # resume an existing session, which reads what happened since
 wisdom handoff codex "the tests fail on CI"   # add what it should know to its first prompt
 ```
