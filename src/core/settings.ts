@@ -24,7 +24,7 @@ const schema = z.object({
   harnesses: harnessKeys(z.boolean()),
   paths: harnessKeys(z.string().min(1)),
   skill: z.boolean().optional(),
-  // Before 0.6.3 it gave sessions handoff and clone start an MCP tool. Read and ignored, so an
+  // Before 0.7.0 it gave sessions handoff and clone start an MCP tool. Read and ignored, so an
   // older file still reads; doctor says it does nothing now.
   mcp: z.boolean().optional(),
   recording: z.object({

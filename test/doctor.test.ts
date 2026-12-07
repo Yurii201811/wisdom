@@ -37,13 +37,13 @@ test('doctor reports a stopped daemon and never starts one', async () => {
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('doctor notes an mcp line in wisdom.yaml, which does nothing since 0.6.3', async () => {
+test('doctor notes an mcp line in wisdom.yaml, which does nothing since 0.7.0', async () => {
   const { root, data } = project();
   try {
     fs.writeFileSync(path.join(root, 'wisdom.yaml'), 'version: 1\nmcp: true\n');
     const settings = named(await diagnose(data, absent), 'Settings');
     assert.equal(settings.level, 'note');
-    assert.match(settings.detail, /mcp setting does nothing since 0\.6\.3/);
+    assert.match(settings.detail, /mcp setting does nothing since 0\.7\.0/);
     assert.equal(settings.fix, 'remove the mcp line from wisdom.yaml');
     fs.writeFileSync(path.join(root, 'wisdom.yaml'), 'version: 1\n');
     assert.equal(named(await diagnose(data, absent), 'Settings').level, 'ok');
@@ -137,7 +137,7 @@ test('the installed command prints its version, and --cwd works on every project
     const status = run('daemon', 'status', '--cwd', root);
     assert.match(status.stderr, /Wisdom daemon is not running/);
     assert.doesNotMatch(status.stderr, /not valid/);
-    // Renamed in 0.6.3 (policy 5.34): each old name says the new one, and runs nothing.
+    // Renamed in 0.7.0 (policy 5.34): each old name says the new one, and runs nothing.
     assert.match(run('usage', '--cwd', root).stderr, /^wisdom usage is now: wisdom view usage/);
     assert.match(run('dashboard', '--cwd', root).stderr, /^wisdom dashboard is now: wisdom view usage/);
     assert.match(run('commits', '--cwd', root).stderr, /^wisdom commits is now: wisdom view commits .*wisdom commits deploy\|build\|prune stay\./);

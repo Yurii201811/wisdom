@@ -85,7 +85,7 @@ proves nothing.
 | --- | --- | --- |
 | `.wisdom/wisdom.json`, `ledger.sqlite` | The project marker; every record (inputs, calls, file changes, gaps) | Never |
 | `.wisdom/harnesses/<harness>/<session>/` | A byte copy of the agent's transcript, payloads by hash | Never |
-| `.wisdom/harnesses/<harness>/home/` | An agent's separate home from before 0.6.3 (holds its login), if any | Never |
+| `.wisdom/harnesses/<harness>/home/` | An agent's separate home from before 0.7.0 (holds its login), if any | Never |
 | `.wisdom/daemon.json`, `daemon.log`, `spool/` | The running daemon; events kept while it was down | Never |
 | `wisdom.yaml` | `guides: useModel: true/false` from `wisdom guide model on/off` (git ignores it) | Never |
 | `.wisdom/jobs/`, `jobs.log` | A commit's record and guide job while it runs; its result line | Never |

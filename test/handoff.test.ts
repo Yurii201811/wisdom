@@ -255,7 +255,7 @@ test('a handoff into a running session starts nothing and prints the prompt to p
     assert.equal(await said('claude-a', '--source', 'claude-a'), 'A session cannot continue itself.');
     assert.equal(await said(), 'Use: wisdom handoff claude|codex|pi|SESSION-ID [--source SESSION-ID] ["what it should know"]');
     assert.equal(await said('ask'), 'Use: wisdom ask claude|codex|SESSION-ID [--source SESSION-ID] "what to answer"');
-    // The names before 0.6.3 say what replaced them.
+    // The names before 0.7.0 say what replaced them.
     assert.match(await said('codex', '--from', 'codex-b'), /^--from is now --source for handoff: /);
     assert.match(await said('codex', '--emit'), /^wisdom handoff --emit is now: wisdom ask /);
     // Pi can't be held to reading, so it can't be asked, new or existing.

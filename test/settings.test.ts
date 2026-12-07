@@ -101,7 +101,7 @@ test('harnesses off, another installation and no skill each come from wisdom.yam
     assert.equal(harnessPath(root, chosen, 'claude-code'), 'claude-beta', 'a bare name is looked up on PATH');
     assert.equal(harnessPath(root, chosen, 'codex'), path.join(root, 'tools', 'codex.cmd'));
     assert.equal(harnessPath(root, chosen, 'pi'), path.join(root, 'pi', 'cli.js'));
-    assert.equal(chosen.mcp, false, 'an mcp line from before 0.6.3 is read, not refused');
+    assert.equal(chosen.mcp, false, 'an mcp line from before 0.7.0 is read, not refused');
     fs.mkdirSync(path.join(root, '.claude', 'skills', 'mine'), { recursive: true });
     placeSkill(path.join(root, '.claude'), data);
     assert(!fs.existsSync(skill(path.join(root, '.claude'))), 'skill: false takes Wisdom\'s skill out');

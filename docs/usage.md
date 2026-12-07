@@ -20,8 +20,8 @@
 | `wisdom team …`, `wisdom team check --range` | Team mode: git hooks, commit guides written by a cheap model, sharing sessions through your git remote, the CI check. See [Team mode](team.md). |
 | `wisdom open <position> --capture <session\|latest>` | Read one turn, tool call or subagent, whole. |
 | `wisdom view` | Print the address of every page there is: Usage, Commits here, and the team's Commits once deployed. |
-| `wisdom view usage` | Print the address of Usage, the live view of your sessions. Before 0.6.3: `wisdom usage` or `wisdom dashboard`. |
-| `wisdom view commits [--local]` | Print the address of Commits on this machine: main and your branches, each commit's record and the sessions behind it, live. See [Commits on this machine](#commits-on-this-machine). Before 0.6.3: `wisdom commits`. |
+| `wisdom view usage` | Print the address of Usage, the live view of your sessions. Before 0.7.0: `wisdom usage` or `wisdom dashboard`. |
+| `wisdom view commits [--local]` | Print the address of Commits on this machine: main and your branches, each commit's record and the sessions behind it, live. See [Commits on this machine](#commits-on-this-machine). Before 0.7.0: `wisdom commits`. |
 | `wisdom view commits --team` | Print the address of the team's Commits, as `wisdom commits deploy` wrote it in `wisdom-team.yaml`. |
 | `wisdom commits deploy\|build\|prune` | Team mode: set up the same dashboard for the whole team, from your git remote, behind a GitHub sign-in (`deploy`, once); build and tidy it in CI. See [Commits for your team](team.md#commits-for-your-team). |
 | `wisdom doctor` | Check that everything is working. See [installation](installation.md#check-a-project). |
@@ -55,7 +55,7 @@ Your harness keeps its sessions in its own home (`~/.claude`, `~/.codex`, `~/.pi
 
 **Resuming is the agent's own.** `claude --resume`, `codex resume` and `pi --resume`, started in the project, load the project's settings like a new session does, so the resumed session goes on recording into the same record. The glance of a session prints the exact command (`resume with: …`).
 
-### Sessions from Wisdom's separate login (before 0.6.3)
+### Sessions from Wisdom's separate login (before 0.7.0)
 
 Earlier versions could give each agent a home of its own in `.wisdom/harnesses/<harness>/home/`, with its own login there, started by `wisdom track`. That is gone, along with `wisdom resume` and `connect --separate-login`: an agent picks its home only from an environment variable, so a plain `claude` could never use it. Sessions recorded there stay readable, and `wisdom handoff <session-id>` and `wisdom clone` still continue them, since Wisdom starts the agent itself and can set that home. `wisdom doctor` says when an agent is set up only there; `wisdom connect` records it with your own login.
 
@@ -92,9 +92,9 @@ The new or resumed session starts with a first prompt Wisdom writes from facts, 
 wisdom ask 0f3c8a1e-… "add(2, 3) gives -1; is calc.js yours?"
 ```
 
-The work goes on in that session later: the command prints its `Continue it:` line (the agent's own resume, such as `claude --resume <id>`). It replies in four parts: what happened, what is still open, conflicts with its own earlier work (or, for a new session, its questions), and what it would do next. The harness runs in its own background mode, held to reading by the harness itself, not only by the prompt. Claude Code runs `claude -p` with no editing tools and `dontAsk`, so its shell runs only `wisdom glance` and `wisdom open`, and it may read the project's files. Codex runs `codex exec` in its `read-only` sandbox. Pi can't be asked: it reads a recording only through its shell, which could also change files; it can still be the session that asks. The command waits, then prints `Answered: …` with the session that answered and its reply, or `No answer: …` with its log. Ctrl+C stops the waiting, not the session. Before 0.6.3 this was `wisdom handoff --emit`. Replies and logs are kept in `.wisdom/handoffs/`.
+The work goes on in that session later: the command prints its `Continue it:` line (the agent's own resume, such as `claude --resume <id>`). It replies in four parts: what happened, what is still open, conflicts with its own earlier work (or, for a new session, its questions), and what it would do next. The harness runs in its own background mode, held to reading by the harness itself, not only by the prompt. Claude Code runs `claude -p` with no editing tools and `dontAsk`, so its shell runs only `wisdom glance` and `wisdom open`, and it may read the project's files. Codex runs `codex exec` in its `read-only` sandbox. Pi can't be asked: it reads a recording only through its shell, which could also change files; it can still be the session that asks. The command waits, then prints `Answered: …` with the session that answered and its reply, or `No answer: …` with its log. Ctrl+C stops the waiting, not the session. Before 0.7.0 this was `wisdom handoff --emit`. Replies and logs are kept in `.wisdom/handoffs/`.
 
-Run from inside a Claude Code session, the handoff reads that session by default: Wisdom's SessionStart hook gives the session's shell its ID as `WISDOM_SESSION`. From Codex or Pi, name it with `--source` (`--from` before 0.6.3). An agent asks (it can't open a session in its own terminal), as a background command if its harness can, so it keeps working while it waits.
+Run from inside a Claude Code session, the handoff reads that session by default: Wisdom's SessionStart hook gives the session's shell its ID as `WISDOM_SESSION`. From Codex or Pi, name it with `--source` (`--from` before 0.7.0). An agent asks (it can't open a session in its own terminal), as a background command if its harness can, so it keeps working while it waits.
 
 Each session says how it is linked. The glance shows `continues <id> (<harness>)` for a new session, or `continued after <id> (<harness>) · at t5` for an existing one, and Usage shows the link from both ends. One handoff links one session: a `/clear` or `/new` later in the same process is not a continuation.
 

@@ -125,7 +125,7 @@ you push it: a plain guide is [final once pushed](#a-pushed-guide-is-final) too.
 
 | Command | What it does |
 | --- | --- |
-| `wisdom connect` | In a repository with a remote and no `wisdom-team.yaml`, asks whether it shares sessions with a team; an admin answers `Yes, I maintain this repo`, and it writes `wisdom-team.yaml` with a new repo ID, then offers the team's dashboard or the CI check. The admin commits it. (`wisdom team init` did this before 0.6.3.) In a team-mode repository, says that the sessions behind your commits are pushed with them, installs the git hooks, and names any team command not trusted here yet. Sharing is not a question there: using Wisdom in a team repository means your pushed commits carry their sessions. See [setting up](usage.md#setting-up). |
+| `wisdom connect` | In a repository with a remote and no `wisdom-team.yaml`, asks whether it shares sessions with a team; an admin answers `Yes, I maintain this repo`, and it writes `wisdom-team.yaml` with a new repo ID, then offers the team's dashboard or the CI check. The admin commits it. (`wisdom team init` did this before 0.7.0.) In a team-mode repository, says that the sessions behind your commits are pushed with them, installs the git hooks, and names any team command not trusted here yet. Sharing is not a question there: using Wisdom in a team repository means your pushed commits carry their sessions. See [setting up](usage.md#setting-up). |
 | `wisdom disconnect` | Stops recording here, and takes Wisdom's git hooks out: your pushes send no sessions from this clone until you connect again. |
 | `wisdom team trust` | Shows the commands `wisdom-team.yaml` runs on this machine (`check`, `guides.command`) and, on a yes, lets them run. See [Trusting the team's commands](#trusting-the-teams-commands). |
 | `wisdom guide model on\|off` | Team mode: who writes your guides, a model reading the sessions (on) or Wisdom from the record with no model (off, the default). Local mode: whether a model writes one after each commit (off by default; on installs only `post-commit`). Each commit's job goes by the switch, and by the policy's `guides` writer, as they were at that commit. |
@@ -488,7 +488,7 @@ jobs:
     uses: wisdomlayer/wisdom/.github/workflows/wisdom.yml@v1
     with:
       main: "main"
-      wisdom-version: "0.6.2"
+      wisdom-version: "0.7.0"
       commits: true
       vercel-org-id: "team_..."
       vercel-project-id: "prj_..."
@@ -515,7 +515,7 @@ jobs:
         with: { fetch-depth: 0 }
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
-      - run: npm install -g @oqura/wisdom@0.6.2
+      - run: npm install -g @oqura/wisdom@0.7.0
       - run: wisdom team check --range origin/${{ github.base_ref }}..HEAD
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -547,7 +547,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
       # Pinned: npm's latest may be an older Wisdom without relink. Update it with the team's.
-      - run: npm install -g @oqura/wisdom@0.6.2
+      - run: npm install -g @oqura/wisdom@0.7.0
       - run: wisdom team relink --range "${{ github.event.before }}..${{ github.sha }}"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

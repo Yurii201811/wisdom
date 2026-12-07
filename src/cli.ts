@@ -181,7 +181,7 @@ async function main(): Promise<void> {
     // file pins an earlier Wisdom (the reusable workflow calls one name for every version). Not in help.
     guide: ['cwd', 'model', 'ignore'], check: ['cwd', 'range', 'remote'], team: ['cwd', 'remote', 'range', 'commit-map'],
   };
-  // Renamed in 0.6.3 (policy 5.34): each says the new name, with no alias.
+  // Renamed in 0.7.0 (policy 5.34): each says the new name, with no alias.
   if (command === 'usage' || command === 'dashboard') throw new Error(`wisdom ${command} is now: wisdom view usage (wisdom view prints every page's address).`);
   if (command === 'commits' && !first) throw new Error('wisdom commits is now: wisdom view commits (this machine), or wisdom view commits --team (the deployed one). wisdom commits deploy|build|prune stay.');
   if (command === 'handoff' && values.emit) throw new Error('wisdom handoff --emit is now: wisdom ask <claude|codex|session-id> "what to answer" (in the background, reading only). wisdom handoff opens the session in this terminal.');
@@ -190,7 +190,7 @@ async function main(): Promise<void> {
   if (command === 'team' && first === 'init') throw new Error('wisdom team init is gone: wisdom connect asks whether this repo shares sessions with a team. Run it again to change the answer.');
   const allowed = options[command];
   if (command === 'init') throw new Error('wisdom init is now part of wisdom connect: it records every installed agent, and asks whether this repo shares sessions with a team.');
-  // Gone in 0.6.3 (policy 5.32): connect records the agents as people start them.
+  // Gone in 0.7.0 (policy 5.32): connect records the agents as people start them.
   if (command === 'track') throw new Error('wisdom track is gone: after wisdom connect, start claude, codex or pi here as you always do, and Wisdom records it.');
   if (command === 'resume') throw new Error('wisdom resume is gone: continue a session with the agent\'s own resume (claude --resume <id>, codex resume <id>, pi --resume); connected, Wisdom records it. '
     + 'A session from Wisdom\'s separate login of an earlier version: wisdom handoff <session-id> continues it.');

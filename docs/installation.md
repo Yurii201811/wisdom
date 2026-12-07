@@ -66,7 +66,7 @@ Stop the service first, with `wisdom daemon stop`, then move the folder. Recordi
 
 ## Back up
 
-Stop the service, then copy the whole `.wisdom/` folder, including payloads and native copies. It holds your sessions unredacted, secrets included, so treat a copy like a password. A project set up before 0.6.3 with Wisdom's separate login also has that login in it.
+Stop the service, then copy the whole `.wisdom/` folder, including payloads and native copies. It holds your sessions unredacted, secrets included, so treat a copy like a password. A project set up before 0.7.0 with Wisdom's separate login also has that login in it.
 
 ## Uninstall
 

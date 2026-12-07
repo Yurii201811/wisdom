@@ -83,7 +83,7 @@ export async function diagnose(dataDir: string, bins: { claude?: string; codex?:
     try {
       const read = readSettings(project);
       checks.push(read.mcp === undefined ? { level: 'ok', name: 'Settings', detail: `${SETTINGS_FILE} reads correctly` }
-        : { level: 'note', name: 'Settings', detail: `${SETTINGS_FILE} reads correctly; its mcp setting does nothing since 0.6.3 (agents read through the skill; wisdom mcp is yours to add to an agent)`, fix: `remove the mcp line from ${SETTINGS_FILE}` });
+        : { level: 'note', name: 'Settings', detail: `${SETTINGS_FILE} reads correctly; its mcp setting does nothing since 0.7.0 (agents read through the skill; wisdom mcp is yours to add to an agent)`, fix: `remove the mcp line from ${SETTINGS_FILE}` });
     }
     catch (error) { checks.push({ level: 'problem', name: 'Settings', detail: `${error instanceof Error ? error.message : error}. Until it is fixed, Wisdom uses its defaults.`, fix: `edit ${SETTINGS_FILE}` }); }
   }
