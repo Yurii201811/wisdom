@@ -15,8 +15,8 @@ One tool (`ledger` over MCP, `POST /ledger` over HTTP, `glance`/`open` in the CL
 | `capture` | A session ID, a unique prefix of 8 or more characters, or `latest` (the most recently started session with a turn; if none has one, the most recently started). Required with `open`. |
 | `commit` | With `glance` and no `capture` (`wisdom glance --commit <commit>`): a git commit in this project (a hash, branch or `HEAD`). Each changed piece of it, with the recorded steps that made it. See [Commits](#commits). |
 | `search` | With `glance` and no `capture` (`wisdom glance --search <words>`, repeatable): one to eight phrasings of one question. Turns across sessions that hold the words. See [Search](#search). |
-| `file` | With `glance` and no `capture`: only turns that changed a file whose path contains this. Without `search`, all of them, newest first. |
-| `since` | With `search` or `file`: only turns from this day on (`YYYY-MM-DD`, UTC). |
+| `file` | With `glance` and no `capture`: only turns that changed this file, or a file in this folder. It matches whole parts of a path: `cli.ts` finds `src/cli.ts`, never `somecli.ts`; `src` finds every file under `src/`. Case and which way the slashes lean do not matter; a full path inside the project is taken from the project's top. Without `search`, all of them, newest first. |
+| `since` | With `search` or `file`: only turns from this day on (`YYYY-MM-DD`), from midnight in this machine's time zone. The answer names that moment in UTC: `since 2026-12-01 (from 2026-11-30 18:30Z, midnight here)`. |
 | `from` | Line to continue from, as a limited response's last line states. |
 | `at` | Read version to pin. Every response states its version. |
 
@@ -76,9 +76,10 @@ tool is shown in full. Unknown tools are always shown in full.
 | --- | --- |
 | `search · "…" · 3 turns with all the words, 12 with some, best first` | What was searched, and how many turns hold every word of a phrasing, or only some. |
 | `not searched: session <id>, which could not be read: …` | That session's turns are missing from the answer, and why. The others are searched. |
+| `searched in part: t3 in session <id>, …` | Part of that turn (a reply, its input or a command) could not be read, so it may be missing from the answer. The next search reads it again. |
 | `t10 in 7e1f2a3b  claude-code  <time> · …` | A turn, its session, and its call and change facts (subagents included). |
 | `not finished at this version` | The session's last turn, with no finish reported and a call still without its result. It goes last in a word search, because the turn that asks holds the words it asks with. |
-| `match  reply: …` | Where its words are: `input`, `reply`, `command` or `changed file`. `(some of the words)` when it does not hold them all. |
+| `match  reply: …` | Where its words are: `input`, `reply`, `command` or `changed file`. `(some of the words)` when it does not hold them all. A word over 100 characters shows its start and `…`, and the line stops at 2,000 characters: the match says where the words are, the opened turn has them whole. |
 
 The inputs, all replies, shell commands and changed file names of a turn are searched; tool
 output, patches, thinking and commands that read Wisdom (even if they also do other work) are

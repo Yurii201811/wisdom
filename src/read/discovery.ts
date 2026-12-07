@@ -4,7 +4,7 @@ import type { SessionStore, SharedInfo, SharedSession } from '../storage/store.j
 import { ledgerSchema, type LedgerRecord, type LedgerRequest, type Manifest } from '../core/schema.js';
 import { EvidenceReader, evidenceVersion } from '../storage/evidence.js';
 import { betterResult, conversation, type Change, type Subagent, type TurnItem } from './conversation.js';
-import { SearchIndex, type KeptTurn, type SearchHit, type SearchSession, type SearchTurn } from './search.js';
+import { SearchIndex, type KeptTurn, type SearchHit, type SearchQuery, type SearchSession, type SearchTurn } from './search.js';
 import { adapter, sessionPlace } from '../harnesses/index.js';
 import { agentWork, explainsAll, projectOf, readCommit, toRecord, windowStart, windowTurns, workFor, type CommitInfo, type CommitRecord, type RecordStep, type Target } from '../team/commits.js';
 import { gitText, patchId, readFile, readPolicy, recordRef, recordText, refSafe } from '../team/gitrefs.js';
@@ -73,12 +73,15 @@ export function resolveCapture(captures: SessionStore, ref: string, version: num
 
 /** Cut at a line boundary under the ceiling. The footer is the only place a response
  * says whether it is complete, and it names the exact request that continues it.
- * `page` also ends a response where a page of results ends: after `head` lines, then every `size`.
+ * `breaks` also ends a response where a page of results ends: each is the index in `lines` of a
+ * page's first line, so a page holds whole results however its lines are split.
  */
-function respond(lines: string[], from: number | undefined, next: LedgerRequest, page?: { head: number; size: number }): string {
+function respond(lines: string[], from: number | undefined, next: LedgerRequest, breaks: number[] = []): string {
   const all: string[] = [];
+  const at: number[] = [];
   let wrapped = false;
   for (const line of lines) {
+    at.push(all.length);
     if (line.length <= WRAP) { all.push(line); continue; }
     wrapped = true;
     for (let i = 0; i < line.length; i += WRAP) all.push((i ? '⤷ ' : '') + line.slice(i, i + WRAP));
@@ -86,7 +89,7 @@ function respond(lines: string[], from: number | undefined, next: LedgerRequest,
   const start = (from ?? 1) - 1;
   if (start > 0 && start >= all.length) throw new Error(`from ${from} is past the end: this response has ${all.length} lines.`);
   let end = start, size = 0;
-  const stop = page ? page.head + page.size * (Math.floor(Math.max(0, start - page.head) / page.size) + 1) : all.length;
+  const stop = breaks.map(b => at[b]).find(b => b > start) ?? all.length;
   while (end < Math.min(all.length, stop) && (end === start || size + all[end].length + 1 <= CEILING)) size += all[end++].length + 1;
   const footer = end < all.length
     ? `limited · lines ${start + 1}–${end} of ${all.length} · continue: ${JSON.stringify({ ...next, from: end + 1 })}`
@@ -362,13 +365,17 @@ function glance(context: Context, from?: number): string {
 
 /** Results on one page, four lines each. */
 const PAGE = 10, RESULT = 4;
+/** A word in a match line longer than this is shown by its start: the turn, opened, has it whole. */
+const LONG_WORD = 100;
 /** How many answered searches are kept, so reading on through their pages searches nothing again. */
 const KEPT_ANSWERS = 20;
 
 /** A search answered at one version: its lines, each result's text filled in as its page is read.
  * A result's text comes from its row in `index`; a row still there is the same turn at the same
  * text, since a changed turn gets a new row and a row number is never given twice. */
-interface Answer { index: SearchIndex; lines: string[]; head: number; hits: SearchHit[]; filled: boolean[]; render: (hit: SearchHit) => string }
+interface Answer { index: SearchIndex; lines: string[]; head: number; hits: SearchHit[]; filled: boolean[]; render: (hit: SearchHit) => string;
+  /** Each page's first line after the first page, in `lines`; and where each page starts once long lines are split. */
+  breaks: number[]; starts: number[] }
 
 /** `now` follows the newest version; it is built by the first search, not before. `old` is the
  * last older version searched with no kept answer, so reading on at a pinned version never undoes
@@ -409,10 +416,38 @@ function searchSessions(sources: Source[], captures: SessionStore, version: numb
   });
 }
 
+/** A search as the index takes it: `file` from the project's top, `since` the moment its day
+ * starts here (local midnight), so the answer says exactly what it covered. */
+interface Asked extends SearchQuery { day?: string }
+
+function searchQuery(request: LedgerRequest, captures: SessionStore): Asked {
+  const asked: Asked = { phrases: request.search ?? [] };
+  if (request.file !== undefined) {
+    let file = request.file.trim();
+    if (path.isAbsolute(file)) {
+      const root = path.dirname(path.resolve(captures.dataDir));
+      const inside = path.relative(root, file);
+      if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) throw new Error(`file ${JSON.stringify(request.file)} is not inside this project (${root}): give a path in it, such as src/cli.ts.`);
+      file = inside;
+    }
+    file = file.replace(/\\/g, '/').replace(/^(\.\/)+/, '').replace(/\/+$/, '');
+    if (!file || file === '.') throw new Error('file names a file or a folder in the project, such as src/cli.ts or src.');
+    asked.file = file;
+  }
+  if (request.since !== undefined) {
+    const [year, month, date] = request.since.split('-').map(Number);
+    const day = new Date(year, month - 1, date);
+    if (day.getFullYear() !== year || day.getMonth() !== month - 1 || day.getDate() !== date) throw new Error(`since ${request.since} is not a day of the calendar: use one such as 2026-11-30.`);
+    asked.since = day.toISOString();
+    asked.day = request.since;
+  }
+  return asked;
+}
+
 /** The same search at the same version, over the same shared copies: the same answer. */
-function answerKey(request: LedgerRequest, version: number, sources: Source[], captures: SessionStore): string {
+function answerKey(asked: Asked, version: number, sources: Source[], captures: SessionStore): string {
   const copies = sources.filter(s => s.store !== captures).map(s => `${s.id}@${s.store.database.revision}`);
-  return JSON.stringify([request.search ?? [], request.file ?? null, request.since ?? null, version, copies]);
+  return JSON.stringify([asked.phrases, asked.file ?? null, asked.since ?? null, version, copies]);
 }
 
 /** Before a search, in the daemon: bring the index up to the newest version one session at a
@@ -425,10 +460,12 @@ export async function prepareSearch(captures: SessionStore, input: unknown, shar
   if (!parsed.success) return;
   const request = parsed.data;
   if (!request.glance || request.capture || request.commit !== undefined || (!request.search && request.file === undefined)) return;
+  let asked: Asked;
+  try { asked = searchQuery(request, captures); } catch { return; }
   const held = searchIndexes(captures);
   const sources = searchSources(captures, shared, stores);
   const version = request.at ?? captures.database.revision;
-  if (held.answers.has(answerKey(request, version, sources, captures))) return;
+  if (held.answers.has(answerKey(asked, version, sources, captures))) return;
   held.building ??= (async () => {
     const wanted = searchSessions(sources, captures, captures.database.revision);
     held.now.keep(new Set(wanted.map(s => s.id)));
@@ -444,9 +481,10 @@ export async function prepareSearch(captures: SessionStore, input: unknown, shar
  * names the position that opens it; the turn itself is the evidence. */
 function searchGlance(captures: SessionStore, version: number, request: LedgerRequest, shared: SharedSession[],
   stores: (id: string) => SessionStore | undefined): string {
+  const asked = searchQuery(request, captures);
   const sources = searchSources(captures, shared, stores);
   const held = searchIndexes(captures);
-  const key = answerKey(request, version, sources, captures);
+  const key = answerKey(asked, version, sources, captures);
   const kept = held.answers.get(key);
   if (kept) {
     const text = answerPage(kept, request, version);
@@ -468,13 +506,15 @@ function searchGlance(captures: SessionStore, version: number, request: LedgerRe
   }
   index.sync(wanted, index === held.now ? undefined : held.now);
 
-  const phrases = request.search ?? [];
+  const { phrases } = asked;
   const storeOf = new Map(sources.map(s => [s.id, s.store]));
-  const hits = index.find({ phrases, file: request.file, since: request.since });
+  const hits = index.find(asked);
   const all = hits.filter(hit => hit.match?.all).length;
-  const asked = [phrases.map(p => JSON.stringify(p)).join(', '), request.file === undefined ? '' : `changed ${JSON.stringify(request.file)}`, request.since ? `since ${request.since}` : ''].filter(Boolean).join(' · ');
-  const lines = [`search · ${asked} · ${phrases.length ? `${plural(all, 'turn')} with all the words${hits.length > all ? `, ${number(hits.length - all)} with some` : ''}, best first` : `${plural(hits.length, 'turn')}, newest first`} · version ${version}`,
-    ...[...index.failed].sort(([a], [b]) => a.localeCompare(b)).map(([id, why]) => `not searched: session ${id}, which could not be read: ${why.replace(/\s+/g, ' ')}`)];
+  const what = [phrases.map(p => JSON.stringify(p)).join(', '), asked.file === undefined ? '' : `changed ${JSON.stringify(asked.file)}`,
+    asked.since ? `since ${asked.day} (from ${minute(asked.since)}, midnight here)` : ''].filter(Boolean).join(' · ');
+  const lines = [`search · ${what} · ${phrases.length ? `${plural(all, 'turn')} with all the words${hits.length > all ? `, ${number(hits.length - all)} with some` : ''}, best first` : `${plural(hits.length, 'turn')}, newest first`} · version ${version}`,
+    ...[...index.failed].sort(([a], [b]) => a.localeCompare(b)).map(([id, why]) => `not searched: session ${id}, which could not be read: ${why.replace(/\s+/g, ' ')}`),
+    ...[...index.partial].sort(([a], [b]) => a.localeCompare(b)).map(([id, positions]) => `searched in part: ${positions.join(', ')} in session ${id}, of which some could not be read; the next search reads them again`)];
   const shortIds = sources.map(s => short(s.id));
   const name = (id: string) => shortIds.filter(s => s === short(id)).length > 1 ? id : short(id);
   if (hits.length) lines.push(`To read one, open its position, such as ${JSON.stringify({ capture: name(hits[0].session), open: hits[0].position })}. A result says where the words are, not that it answers the question.`);
@@ -482,7 +522,10 @@ function searchGlance(captures: SessionStore, version: number, request: LedgerRe
   const head = lines.length;
   const render = (hit: SearchHit) => {
     const match = index.snippet(hit);
-    return `${INDENT}match     ${match ? `${match.from === 'files' ? 'changed file' : match.from === 'commands' ? 'command' : match.from}${hit.match!.all ? '' : ' (some of the words)'}: ${match.text}` : 'changed the file'}`;
+    const line = `${INDENT}match     ${match ? `${match.from === 'files' ? 'changed file' : match.from === 'commands' ? 'command' : match.from}${hit.match!.all ? '' : ' (some of the words)'}: ${match.text.split(' ').map(word => word.length > LONG_WORD ? word.slice(0, LONG_WORD) + '…' : word).join(' ')}` : 'changed the file'}`;
+    // The match says where the words are; the turn, opened, is the evidence. Kept to one unsplit
+    // line, so where each result starts never depends on which ones were filled in.
+    return line.length > WRAP ? line.slice(0, WRAP - 1) + '…' : line;
   };
   hits.forEach(hit => {
     const store = storeOf.get(hit.session)!;
@@ -492,7 +535,12 @@ function searchGlance(captures: SessionStore, version: number, request: LedgerRe
       `${INDENT}${hit.label.padEnd(8)}  ${start(hit.input)}`, `${INDENT}match     changed the file`, '');
   });
   if (!hits.length) lines.push('No turn matches. Try other words, fewer words, or a file name.');
-  const answer: Answer = { index, lines, head, hits, filled: hits.map(() => false), render };
+  const breaks: number[] = [];
+  for (let line = head + PAGE * RESULT; line < lines.length; line += PAGE * RESULT) breaks.push(line);
+  // Where each line starts once lines over WRAP are split: the same for every page, since a match line never is.
+  const at: number[] = [];
+  lines.reduce((n, line) => { at.push(n); return n + Math.max(1, Math.ceil(line.length / WRAP)); }, 0);
+  const answer: Answer = { index, lines, head, hits, filled: hits.map(() => false), render, breaks, starts: [0, ...breaks.map(b => at[b])] };
   // A turn still going is the one most likely to change before its page is read: its text now.
   hits.forEach((hit, i) => { if (hit.unfinished) fill(answer, i); });
   const text = answerPage(answer, request, version)!;
@@ -509,16 +557,17 @@ function fill(answer: Answer, i: number): void {
 /** The page of a kept answer this request reads, its results' text filled in first. Undefined
  * when one of them changed since (its row is gone): the search is then run again at its version. */
 function answerPage(answer: Answer, request: LedgerRequest, version: number): string | undefined {
-  // Continuing reads the page it names; only those results need their text.
-  const first = Math.max(0, (request.from ?? 1) - 1 - answer.head);
-  const shownFrom = Math.floor(first / RESULT), shownTo = Math.min(answer.hits.length, (Math.floor(first / (PAGE * RESULT)) + 1) * PAGE);
-  for (let i = shownFrom; i < shownTo; i++) {
+  // Continuing reads the page it names; only that page's results need their text.
+  const first = (request.from ?? 1) - 1;
+  let page = 0;
+  while (page + 1 < answer.starts.length && answer.starts[page + 1] <= first) page++;
+  for (let i = page * PAGE; i < Math.min(answer.hits.length, (page + 1) * PAGE); i++) {
     if (answer.filled[i]) continue;
     if (!answer.index.has(answer.hits[i].row)) return undefined;
     fill(answer, i);
   }
   const { from: _from, ...again } = request;
-  return respond([...answer.lines], request.from, { ...again, at: version }, { head: answer.head, size: PAGE * RESULT });
+  return respond([...answer.lines], request.from, { ...again, at: version }, answer.breaks);
 }
 
 const start = (text: string) => { const flat = text.replace(/\s+/g, ' ').trim(); return flat.length > 160 ? flat.slice(0, 160) + '…' : flat || '(no text)'; };
@@ -547,19 +596,26 @@ function searchTurns(context: Context, held: ReadonlyMap<string, string> = new M
     const counted = own.filter(r => r.type !== 'input');
     const key = [turn.id, counted.length, counted.reduce((newest, r) => Math.max(newest, r.seq), 0), unfinished].join(':');
     if (held.get(position) === key) return { position, key, kept: true as const };
+    // A part that could not be read (a file held open for a moment) leaves the turn without a
+    // key: the index then reads it again at the next search, until it reads whole.
+    let missed = false;
+    const reader = Object.create(context.reader) as EvidenceReader;
+    reader.read = (record, section) => { try { return context.reader.read(record, section); } catch (error) { missed = true; throw error; } };
+    const here: Context = { ...context, reader };
     const main = own.filter(r => !r.agentId && r.requestId === turn.id);
     const replies = main.filter(r => ['message', 'source_record'].includes(r.type) && r.summary).map(r => {
-      try { return context.reader.read(r, 'content') ?? r.summary; } catch { return r.summary; }
+      try { return here.reader.read(r, 'content') ?? r.summary; } catch { return r.summary; }
     });
     const last = main.filter(r => r.type === 'agent_settled').at(-1);
-    const final = last && !replies.length ? json(context, last)?.lastAssistantMessage : undefined;
-    const commands = own.filter(r => r.type === 'tool_started' && r.toolName && shellTools.test(r.toolName)).map(r => shellCommand(context, r))
+    const final = last && !replies.length ? json(here, last)?.lastAssistantMessage : undefined;
+    const commands = own.filter(r => r.type === 'tool_started' && r.toolName && shellTools.test(r.toolName)).map(r => shellCommand(here, r))
       // Reading Wisdom is not work on the subject: its searches would find themselves.
       .filter(command => command && !wisdomCommand.test(command));
     const files = [...new Set(own.filter(r => r.type === 'file_change' && r.path).map(r => r.path!))];
-    return { position, key, at: turn.sourceTimestamp ?? turn.observedAt, label: inLabel(turn),
+    const input = String(json(here, turn)?.text ?? '');
+    return { position, ...(missed ? { partial: true } : { key }), at: turn.sourceTimestamp ?? turn.observedAt, label: inLabel(turn),
       facts: [callFacts(own, false), files.length ? `changed ${files.slice(0, 3).join(', ')}${files.length > 3 ? ` and ${plural(files.length - 3, 'more file')}` : ''}` : 'no changes'].join(' · '),
-      input: String(json(context, turn)?.text ?? ''), reply: [...replies, ...(typeof final === 'string' ? [final] : [])].join('\n'),
+      input, reply: [...replies, ...(typeof final === 'string' ? [final] : [])].join('\n'),
       commands: commands.join('\n'), files, unfinished };
   });
 }

@@ -9,12 +9,15 @@ export interface SearchTurn {
   input: string; reply: string; commands: string; files: string[];
   /** Still going at this version, by its records alone: the last turn, not reported finished, a call without its result. */
   unfinished: boolean;
+  /** Some of it could not be read: it has no key, so it is read again by the next search. */
+  partial?: boolean;
 }
 /** A turn the index already holds at this key: kept as it is, not read. */
 export interface KeptTurn { position: string; key: string; kept: true }
 /** A session to search. `stamp` changes whenever what can be read of it does. `turns` is given
  * the key of each turn the index holds, by position, and returns those unchanged as kept. */
 export interface SearchSession { id: string; stamp: string; turns: (held: ReadonlyMap<string, string>) => (SearchTurn | KeptTurn)[] }
+/** `file`: a path from the project's top, `/` between its parts; `since`: an exact moment, ISO. */
 export interface SearchQuery { phrases: string[]; file?: string; since?: string }
 export interface SearchHit { row: number; session: string; position: string; at: string; label: string; facts: string; input: string; unfinished: boolean;
   /** The words that found it best, and whether the turn holds all of them. Absent without words. */
@@ -41,6 +44,8 @@ export class SearchIndex {
   private stamps = new Map<string, string>();
   /** Sessions that could not be read, and why. Read again when they change. */
   readonly failed = new Map<string, string>();
+  /** Turns of a session that could be read only in part, by position. Read again at the next search. */
+  readonly partial = new Map<string, string[]>();
 
   constructor() {
     this.sql.exec(`PRAGMA secure_delete=ON;
@@ -88,7 +93,8 @@ export class SearchIndex {
   private turns(session: string): SearchTurn[] {
     return (this.sql.prepare(`SELECT t.position, t.key, t.at, t.label, t.facts, t.unfinished, ${columns.map(c => `w.${c}`).join(', ')}
       FROM turns t JOIN words w ON w.rowid=t.row WHERE t.session=? ORDER BY t.row`).all(session) as any[])
-      .map(t => ({ ...t, key: t.key ?? undefined, files: t.files ? t.files.split('\n') : [], unfinished: !!t.unfinished }));
+      .map(t => ({ ...t, key: t.key ?? undefined, files: t.files ? t.files.split('\n') : [], unfinished: !!t.unfinished,
+        partial: this.partial.get(session)?.includes(String(t.position)) || undefined }));
   }
 
   private write(gone: string[], changed: Read[]): void {
@@ -110,14 +116,17 @@ export class SearchIndex {
       const words = this.sql.prepare(`INSERT INTO words(rowid,${columns.join(',')}) VALUES(?,?,?,?,?)`);
       for (const s of changed) for (const t of s.read) {
         if ('kept' in t) continue;
-        const { lastInsertRowid } = turn.run(s.id, t.position, t.key ?? null, t.at, t.label, t.facts, t.input, t.files.map(normal).join('\n'), Number(t.unfinished));
+        const { lastInsertRowid } = turn.run(s.id, t.position, t.key ?? null, t.at, t.label, t.facts, t.input, t.files.map(file => `/${normal(file)}/`).join('\n'), Number(t.unfinished));
         words.run(lastInsertRowid, t.input, t.reply, t.commands, t.files.join('\n'));
       }
       this.sql.exec('COMMIT');
     } catch (error) { this.sql.exec('ROLLBACK'); throw error; }
-    for (const id of gone) { this.stamps.delete(id); this.failed.delete(id); }
+    for (const id of gone) { this.stamps.delete(id); this.failed.delete(id); this.partial.delete(id); }
     for (const s of changed) {
-      this.stamps.set(s.id, s.stamp);
+      // A stamp the session never has brings a session with a turn read in part back at the next search.
+      const partial = s.read.filter(t => !('kept' in t) && t.partial).map(t => t.position);
+      this.stamps.set(s.id, partial.length ? `${s.stamp} (in part)` : s.stamp);
+      if (partial.length) this.partial.set(s.id, partial); else this.partial.delete(s.id);
       if (s.failed === undefined) this.failed.delete(s.id); else this.failed.set(s.id, s.failed);
     }
   }
@@ -127,10 +136,13 @@ export class SearchIndex {
    * turns with some of them; the phrases' rankings are then merged. No words: newest first.
    */
   find({ phrases, file, since }: SearchQuery): SearchHit[] {
+    // Each changed file is kept between slashes, one to a line: a path found between slashes is
+    // whole parts of one of them (src/cli.ts finds src/cli.ts and a/src/cli.ts, never somecli.ts).
+    // Times are compared as moments; one SQLite cannot read is compared as text.
     const keep = this.sql.prepare(`SELECT row, session, position, at, label, facts, input, unfinished FROM turns
-      WHERE (? IS NULL OR instr(files, ?) > 0) AND (? IS NULL OR at >= ?)`);
-    const path = file === undefined ? null : normal(file);
-    const turns = new Map((keep.all(path, path, since ?? null, since ?? null) as any[]).map(t => [Number(t.row), { ...t, unfinished: !!t.unfinished } as SearchHit]));
+      WHERE (? IS NULL OR instr(files, ?) > 0) AND (? IS NULL OR coalesce(julianday(at) >= julianday(?), at >= ?))`);
+    const path = file === undefined ? null : `/${normal(file)}/`;
+    const turns = new Map((keep.all(path, path, since ?? null, since ?? null, since ?? null) as any[]).map(t => [Number(t.row), { ...t, unfinished: !!t.unfinished } as SearchHit]));
     const order = (a: SearchHit, b: SearchHit) => b.at.localeCompare(a.at) || a.session.localeCompare(b.session) || a.position.localeCompare(b.position);
     if (!phrases.length) return [...turns.values()].sort(order);
     const scores = new Map<number, { score: number; rank: number; match: { query: string; all: boolean } }>();

@@ -77,8 +77,9 @@ Read a session
   wisdom glance <session>         Show one session's shape and every turn
   wisdom glance --commit <commit> Show which recorded steps made each piece of a git commit
   wisdom glance --search <words>  Find turns across sessions; repeat --search with other words for
-                                  the same thing. --file PATH: turns that changed it. --since
-                                  YYYY-MM-DD: turns from that day on
+                                  the same thing. --file PATH: turns that changed that file, or
+                                  a file in that folder. --since YYYY-MM-DD: turns from that
+                                  day on, from local midnight
   wisdom open <position> --capture <session>
                                   Read one turn, tool call or subagent, whole
                                   --from N, --at VERSION (glance and open): read from line N, at

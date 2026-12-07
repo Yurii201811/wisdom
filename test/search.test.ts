@@ -7,11 +7,13 @@ import { randomUUID } from 'node:crypto';
 import { startDaemon } from '../src/service/daemon.js';
 import { call } from '../src/service/client.js';
 import { SearchIndex } from '../src/read/search.js';
+import { EvidenceReader } from '../src/storage/evidence.js';
 import { ledger } from '../src/read/discovery.js';
 import { ReadStore } from '../src/storage/readstore.js';
 import { closeSession, observeSession, openSession } from './session.js';
 
-const day = new Date().toISOString().slice(0, 10);
+/** Today here: since counts from local midnight. */
+const day = (() => { const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`; })();
 
 async function project(run: (box: { root: string; workspace: string; daemon: Awaited<ReturnType<typeof startDaemon>>;
   turn: (session: string, input: string, reply: string, options?: { command?: string; file?: string; settle?: boolean; pending?: boolean }) => Promise<void>;
@@ -87,7 +89,7 @@ test('file and since narrow a search, and file alone lists the turns that change
   await turn('aaaaaaaa-1', 'walrus one', 'ok', { file: 'src/a.ts' });
   await turn('aaaaaaaa-1', 'walrus two', 'ok', { file: 'src/b.ts' });
   assert.deepEqual(places(await find({ search: ['walrus'], file: 'SRC\\a.ts' })), ['aaaaaaaa t1']);
-  assert.match(await find({ file: 'src/' }), /^search · changed "src\/" · 2 turns, newest first/);
+  assert.match(await find({ file: 'src/' }), /^search · changed "src" · 2 turns, newest first/);
   assert.deepEqual(places(await find({ file: 'src/' })), ['aaaaaaaa t2', 'aaaaaaaa t1']);
   assert.equal(places(await find({ search: ['walrus'], since: day })).length, 2);
   assert.match(await find({ search: ['walrus'], since: '2999-01-01' }), /No turn matches/);
@@ -95,6 +97,99 @@ test('file and since narrow a search, and file alone lists the turns that change
   await assert.rejects(find({ search: ['x'], since: 'last week' }), /use a date/);
   await assert.rejects(find({ search: ['x'], capture: 'latest' }), /no capture/);
   await assert.rejects(find({ search: ['x'], commit: 'HEAD' }), /either commit or search/);
+}));
+
+test('file matches whole parts of a path: the file, a folder, or the end of a path', () => project(async ({ root, open, turn, find }) => {
+  await open('aaaaaaaa-1');
+  await turn('aaaaaaaa-1', 'one', 'ok', { file: 'src/cli.ts' });
+  await turn('aaaaaaaa-1', 'two', 'ok', { file: 'test/somecli.ts' });
+  await turn('aaaaaaaa-1', 'three', 'ok', { file: 'src/read/search.ts' });
+  await turn('aaaaaaaa-1', 'four', 'ok', { file: 'srcs/other.ts' });
+  const found = async (file: string) => places(await find({ file })).map(p => p.split(' ')[1]).sort();
+  assert.deepEqual(await found('cli.ts'), ['t1']);
+  assert.deepEqual(await found('src/cli.ts'), ['t1']);
+  assert.deepEqual(await found('./SRC\\CLI.ts'), ['t1']);
+  assert.deepEqual(await found('src'), ['t1', 't3']);
+  assert.deepEqual(await found('src/'), ['t1', 't3']);
+  assert.deepEqual(await found('read'), ['t3']);
+  assert.deepEqual(await found('read/search.ts'), ['t3']);
+  assert.deepEqual(await found('li.ts'), []);
+  assert.deepEqual(await found('sr'), []);
+  // A full path is taken from the project's top (here the folder that holds the data folder).
+  assert.deepEqual(await found(path.join(root, 'src', 'cli.ts')), ['t1']);
+  await assert.rejects(find({ file: path.join(path.dirname(root), 'elsewhere.ts') }), /not inside this project/);
+  await assert.rejects(find({ file: './' }), /names a file or a folder/);
+}));
+
+test('since counts from midnight here, says the moment, and refuses a day the calendar does not have', () => project(async ({ open, turn, find }) => {
+  await open('aaaaaaaa-1');
+  await turn('aaaaaaaa-1', 'walrus', 'ok');
+  const [y, m, d] = day.split('-').map(Number);
+  const moment = new Date(y, m - 1, d).toISOString().slice(0, 16).replace('T', ' ') + 'Z';
+  const text = await find({ search: ['walrus'], since: day });
+  assert.match(text, new RegExp(`^search · "walrus" · since ${day} \\(from ${moment}, midnight here\\) · 1 turn`));
+  await assert.rejects(find({ search: ['walrus'], since: '2026-02-30' }), /not a day of the calendar/);
+  await assert.rejects(find({ search: ['walrus'], since: '2026-13-01' }), /not a day of the calendar/);
+}));
+
+test('since compares moments, whatever form a recorded time takes', () => {
+  const index = new SearchIndex();
+  const turn = (position: string, at: string) => ({ position, at, label: 'in', facts: '', input: 'walrus', reply: '', commands: '', files: [], unfinished: false });
+  index.sync([{ id: 'a', stamp: '1', turns: () => [turn('t1', '2026-12-01T04:00:00.000Z'), turn('t2', '2026-12-01T10:00:00+05:30'), turn('t3', '2026-12-01T05:00:00Z')] }]);
+  // Midnight in India is 18:30 the day before in UTC; 10:00 in India is 04:30 UTC.
+  const after = (since: string) => index.find({ phrases: ['walrus'], since }).map(h => h.position).sort();
+  assert.deepEqual(after('2026-11-30T18:30:00.000Z'), ['t1', 't2', 't3']);
+  assert.deepEqual(after('2026-12-01T04:15:00.000Z'), ['t2', 't3']);
+  assert.deepEqual(after('2026-12-01T04:45:00.000Z'), ['t3']);
+});
+
+test('a turn read only in part is named, and the next search reads it again though its session did not change', t => project(async ({ open, turn, find }) => {
+  await open('aaaaaaaa-1'); await open('bbbbbbbb-2');
+  await turn('aaaaaaaa-1', 'question', 'the narwhal answer');
+  const read = EvidenceReader.prototype.read;
+  let fail = true;
+  t.mock.method(EvidenceReader.prototype, 'read', function (this: EvidenceReader, record: any, section: any) {
+    // A file held open for a moment: the reply cannot be read during the first search.
+    if (fail && record.type === 'agent_settled') { throw new Error('EBUSY: resource busy or locked'); }
+    return read.call(this, record, section);
+  });
+  const first = await find({ search: ['narwhal'] });
+  fail = false;
+  assert.match(first, /^searched in part: t1 in session aaaaaaaa-1, of which some could not be read; the next search reads them again$/m);
+  assert.match(first, /No turn matches/);
+  // Only another session moves: this one's records are as they were.
+  await turn('bbbbbbbb-2', 'elsewhere', 'ok');
+  const again = await find({ search: ['narwhal'] });
+  assert.deepEqual(places(again), ['aaaaaaaa t1']);
+  assert.doesNotMatch(again, /searched in part/);
+}));
+
+test('a match with a very long word keeps every page to whole results, the same from nothing', () => project(async ({ open, turn, find, data }) => {
+  await open('aaaaaaaa-1'); await open('bbbbbbbb-2'); await open('cccccccc-3'); await open('dddddddd-4'); await open('eeeeeeee-5');
+  const long = 'z'.repeat(5000);
+  for (const s of ['aaaaaaaa-1', 'bbbbbbbb-2', 'cccccccc-3', 'dddddddd-4', 'eeeeeeee-5']) for (let i = 0; i < 3; i++) await turn(s, 'question', `walrus ${long} ${long}`);
+  const pages: string[] = [];
+  let request: object = { search: ['walrus'] };
+  for (;;) {
+    const page = await find(request);
+    pages.push(page);
+    const next = /continue: (\{.*\})$/.exec(page);
+    if (!next) break;
+    request = JSON.parse(next[1]);
+  }
+  assert.deepEqual(pages.map(page => places(page).length), [10, 5]);
+  for (const page of pages) {
+    assert.doesNotMatch(page, /⤷/);
+    const body = page.split('\n').slice(0, -2);
+    // Every result whole: four lines from its first, its match filled in.
+    for (const [i, line] of body.entries()) if (/^t\d+ in /.test(line)) assert.match(body[i + 2], /^ {4}match {5}reply: walrus z{100}… z{100}…$/);
+  }
+  const fresh = new ReadStore(data);
+  try {
+    const at = versionOf(pages[0]);
+    assert.equal(pages[1], ledger(fresh, { glance: true, ...JSON.parse(/continue: (\{.*\})$/.exec(pages[0])![1]) }));
+    assert.equal(pages[0], ledger(fresh, { glance: true, search: ['walrus'], at }));
+  } finally { fresh.close(); }
 }));
 
 test('a search is pinned to its version, sees new evidence without one, and puts the turn that asks last', () => project(async ({ open, turn, find }) => {

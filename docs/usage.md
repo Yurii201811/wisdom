@@ -14,7 +14,7 @@
 | `wisdom clone <session>` | Carry a session on as a new session of the same harness, its history copied. See [cloning a session](#cloning-a-session). |
 | `wisdom export <session>` | Markdown for anyone, no Wisdom needed, after a check for secrets. See [exporting a session](#exporting-a-session). |
 | `wisdom glance [session\|latest]` | List recorded sessions, or show one session's shape and every turn. |
-| `wisdom glance --search <words>` | Find turns across sessions. Repeat `--search` with other words for the same thing; `--file <path>` keeps turns that changed it, `--since <date>` later ones. |
+| `wisdom glance --search <words>` | Find turns across sessions. Repeat `--search` with other words for the same thing; `--file <path>` keeps turns that changed that file or a file in that folder (whole parts of the path), `--since <YYYY-MM-DD>` turns from that day's local midnight on. |
 | `wisdom glance --commit <commit>` | Show which recorded steps made each piece of a git commit, and which pieces no recording explains. |
 | `wisdom guide <commit>`, `wisdom guide model on\|off` | Commit guides in any mode: write one commit's guide now (`--model`: by a model; `--ignore "<session>: <reason>"`: leave a session out), and whether a model writes one after each commit. Local mode keeps them on this machine. See [Guides in local mode](team.md#guides-in-local-mode). |
 | `wisdom team …`, `wisdom team check --range` | Team mode: git hooks, commit guides written by a cheap model, sharing sessions through your git remote, the CI check. See [Team mode](team.md). |

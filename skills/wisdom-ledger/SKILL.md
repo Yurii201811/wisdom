@@ -39,8 +39,8 @@ short phrasings, using the words people would have written then, and send them t
 `wisdom glance --search "session naming" --search "rename session" --search "session title"`.
 Their rankings are merged. Search matches words, not meaning, so synonyms are yours to add;
 leave out the question's own words ("where did we"). `--file src/auth` keeps the turns that
-changed such a path (it works alone too, newest first), and `--since 2026-11-01` the later
-ones; use them only when the person said so. Open the best two or three before answering: a
+changed that folder or file, by whole names (`auth.ts`, not `auth`; it works alone too, newest
+first), and `--since 2026-11-01` those from that day on; use them only when the person said so. Open the best two or three before answering: a
 match says where the words are, not that it answers, and your own session's talk about the
 subject can match too. No good match: try other words before you say it isn't recorded.
 Inputs, replies, commands and changed file names are searched, not tool output or patches.
